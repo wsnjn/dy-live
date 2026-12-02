@@ -1,0 +1,361 @@
+/* ==========================================================================
+   Pulse Console · Light Theme Override
+   在 app.css 之后加载，只覆盖视觉层（配色/卡片/排版），不改任何交互逻辑。
+   设计语言与 WeChatDataAnalysis 工具保持一致：浅灰底 + 白卡片 + 蓝色强调。
+   ========================================================================== */
+
+:root {
+  /* 背景 */
+  --bg0: #f4f6fa;
+  --bg1: #eef1f7;
+
+  /* 强调色 */
+  --primary: #2563eb;
+  --primary2: #3b82f6;
+  --cyan: #0891b2;
+  --coral: #dc2626;
+  --amber: #d97706;
+  --gold: #b45309;
+  --rose: #db2777;
+
+  /* 文本 */
+  --text: #1f2937;
+  --muted: #6b7280;
+  --dim: #9ca3af;
+
+  /* 卡片 */
+  --glass-bg: #ffffff;
+  --glass-bg-strong: #ffffff;
+  --glass-border: #e5e7eb;
+
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --sans: "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --display: var(--sans);
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow-md: 0 2px 8px rgba(16, 24, 40, .07);
+  --shadow-lg: 0 8px 24px rgba(16, 24, 40, .10);
+}
+
+/* ---------- 底色与氛围层：全部收掉，换成干净浅底 ---------- */
+body {
+  background: var(--bg0);
+  color: var(--text);
+}
+
+#bg,
+#particles,
+.aurora,
+.vignette {
+  display: none !important;
+}
+
+/* ---------- 玻璃质感 → 白卡片 ---------- */
+.glass,
+.glass-strong,
+.card {
+  background: #fff !important;
+  border: 1px solid var(--glass-border) !important;
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.card:hover {
+  box-shadow: var(--shadow-md);
+}
+
+/* ---------- 顶部灵动岛 → 简洁状态条 ---------- */
+#island {
+  padding: 10px 16px 6px !important;
+}
+
+.island-shell {
+  background: #fff !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+.island-shell::after {
+  display: none !important;
+}
+
+.island-title {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.island-sub {
+  color: var(--muted) !important;
+}
+
+.status-dot {
+  box-shadow: none !important;
+}
+
+.status-dot.on { background: #16a34a !important; }
+.status-dot.listening { background: #2563eb !important; }
+.status-dot.connecting { background: #d97706 !important; }
+.status-dot.error { background: #dc2626 !important; }
+
+/* ---------- 左侧导航 ---------- */
+#leftNav {
+  background: #fff !important;
+  border-right: 1px solid var(--glass-border) !important;
+  box-shadow: none !important;
+}
+
+.brand-text b {
+  color: var(--text) !important;
+  font-weight: 700;
+}
+
+.brand-text i {
+  color: var(--muted) !important;
+  font-style: normal;
+}
+
+.brand-mark {
+  background: linear-gradient(135deg, #2563eb, #3b82f6) !important;
+  color: #fff !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+.nav-item {
+  color: #4b5563 !important;
+  border-radius: 10px !important;
+  transition: background .15s, color .15s;
+}
+
+.nav-item:hover {
+  background: #f3f4f6 !important;
+  color: var(--text) !important;
+}
+
+.nav-item.active {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  font-weight: 600;
+}
+
+.nav-item .ni-ico {
+  opacity: .85;
+}
+
+.phase-tag {
+  background: #f3f4f6 !important;
+  color: var(--muted) !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+/* ---------- 主工作区 ---------- */
+#workspace {
+  background: transparent !important;
+}
+
+.panel {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* 房间标签 */
+.room-tab {
+  background: #fff !important;
+  border: 1px solid var(--glass-border) !important;
+  color: var(--muted) !important;
+  border-radius: 999px !important;
+  box-shadow: var(--shadow-sm);
+}
+
+.room-tab:hover {
+  border-color: #cbd5e1 !important;
+  color: var(--text) !important;
+}
+
+.room-tab.active,
+.room-tab.on {
+  background: #eff6ff !important;
+  border-color: #bfdbfe !important;
+  color: #1d4ed8 !important;
+  font-weight: 600;
+}
+
+/* ---------- KPI 卡片 ---------- */
+.kpi {
+  background: #fff !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-sm) !important;
+  overflow: hidden;
+}
+
+.kpi::before {
+  display: none !important;
+}
+
+.kpi-label {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  letter-spacing: .02em;
+  font-weight: 500;
+}
+
+.kpi-value {
+  color: var(--text) !important;
+  font-weight: 700 !important;
+  letter-spacing: -.02em;
+}
+
+.kpi-sub {
+  color: var(--dim) !important;
+  font-size: 11px !important;
+}
+
+/* ---------- 卡片标题 ---------- */
+.card-title {
+  color: var(--text) !important;
+  font-weight: 600 !important;
+  font-size: 14px !important;
+}
+
+.card-sub {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+}
+
+/* ---------- 弹幕流 ---------- */
+.danmaku {
+  background: #fafbfc !important;
+  border-radius: 10px;
+}
+
+.dm-item,
+.dm-row {
+  border-bottom: 1px solid #f1f3f6 !important;
+}
+
+.dm-name {
+  color: #1d4ed8 !important;
+  font-weight: 600;
+}
+
+.dm-text {
+  color: #374151 !important;
+}
+
+.dm-time {
+  color: var(--dim) !important;
+}
+
+/* ---------- 观众 / 用户榜 ---------- */
+.viewer-row {
+  border-bottom: 1px solid #f1f3f6 !important;
+}
+
+.viewer-row:hover {
+  background: #f8fafc !important;
+}
+
+.viewer-name {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.viewer-meta {
+  color: var(--muted) !important;
+}
+
+.viewer-list {
+  background: #fafbfc !important;
+  border-radius: 10px;
+}
+
+/* ---------- 时间线 ---------- */
+.timeline {
+  background: #fafbfc !important;
+  border-radius: 10px;
+}
+
+/* ---------- 输入框 / 按钮 ---------- */
+input,
+textarea,
+select {
+  background: #fff !important;
+  border: 1px solid #d1d5db !important;
+  color: var(--text) !important;
+  border-radius: 8px !important;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none !important;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .12) !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--dim) !important;
+}
+
+button {
+  border-radius: 8px !important;
+}
+
+.btn-primary,
+button.primary {
+  background: var(--primary) !important;
+  border-color: var(--primary) !important;
+  color: #fff !important;
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 滚动条 ---------- */
+#workspace::-webkit-scrollbar,
+.danmaku::-webkit-scrollbar,
+.viewer-list::-webkit-scrollbar,
+.timeline::-webkit-scrollbar,
+.mini-list::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+#workspace::-webkit-scrollbar-thumb,
+.danmaku::-webkit-scrollbar-thumb,
+.viewer-list::-webkit-scrollbar-thumb,
+.timeline::-webkit-scrollbar-thumb,
+.mini-list::-webkit-scrollbar-thumb {
+  background: #d1d5db !important;
+  border-radius: 8px;
+}
+
+#workspace::-webkit-scrollbar-thumb:hover,
+.danmaku::-webkit-scrollbar-thumb:hover,
+.viewer-list::-webkit-scrollbar-thumb:hover {
+  background: #9ca3af !important;
+}
+
+/* ---------- 提示条 ---------- */
+.toast {
+  background: #111827 !important;
+  color: #f9fafb !important;
+  border-radius: 10px !important;
+  box-shadow: var(--shadow-lg) !important;
+}
+
+/* ---------- 空态 ---------- */
+.empty-title {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.empty-sub {
+  color: var(--muted) !important;
+}
+
+.empty-ico {
+  opacity: .5;
+}

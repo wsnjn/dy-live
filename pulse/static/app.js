@@ -4,9 +4,11 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// 浅色主题调色板（与 theme-light.css 一致）。深色主题下原来的紫蓝在白色背景上对比度不足，
+// 这里统一换成设计系统里的语义色，图表/徽章/Tag 都从这里取色。
 const C = {
-  primary: "#6e7bff", primary2: "#9d7bff", cyan: "#38e1d6",
-  coral: "#ff5a5f", amber: "#ffb547", muted: "#8a90a6", dim: "#565d75", rose: "#f472b6",
+  primary: "#2563eb", primary2: "#3b82f6", cyan: "#0891b2",
+  coral: "#dc2626", amber: "#d97706", muted: "#6b7280", dim: "#9ca3af", rose: "#db2777",
 };
 const EVENT_COLOR = { chat: C.primary, gift: C.amber, member: C.muted, like: C.cyan, follow: C.amber, room: C.primary2 };
 
@@ -412,7 +414,7 @@ function drawTrend(room) {
   const cv = $("trendCanvas");
   const { ctx, w, h } = setupCanvas(cv);
   ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = "rgba(140,150,200,0.08)"; ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(148,163,184,0.22)"; ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) { const y = i / 4 * h; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
   const data = room ? lastN(room, 60) : [];
   if (!data.length) return;
@@ -698,7 +700,7 @@ function initParticles() {
         if (p.x < -10) p.x = innerWidth + 10; if (p.x > innerWidth + 10) p.x = -10;
         if (p.y < -10) p.y = innerHeight + 10; if (p.y > innerHeight + 10) p.y = -10;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(157,123,255," + p.a + ")"; ctx.fill();
+        ctx.fillStyle = "rgba(59,130,246," + p.a + ")"; ctx.fill();
       }
     }
     requestAnimationFrame(loop);
@@ -768,25 +770,25 @@ function screenshotBoard() {
   const ctx = cv.getContext("2d");
   const g = ctx.createLinearGradient(0, 0, 0, 560); g.addColorStop(0, "#0b0e17"); g.addColorStop(1, "#111320");
   ctx.fillStyle = g; ctx.fillRect(0, 0, 900, 560);
-  ctx.fillStyle = "#e7eaf6"; ctx.font = "700 30px 'JetBrains Mono', monospace"; ctx.fillText("Pulse Console · 直播看板", 40, 60);
-  ctx.fillStyle = "#8a90a6"; ctx.font = "400 14px sans-serif";
+  ctx.fillStyle = "#1f2937"; ctx.font = "700 30px 'JetBrains Mono', monospace"; ctx.fillText("Pulse Console · 直播看板", 40, 60);
+  ctx.fillStyle = "#6b7280"; ctx.font = "400 14px sans-serif";
   ctx.fillText("直播间 " + (r ? r.liveId : "无") + "  ·  " + new Date().toLocaleString(), 40, 92);
-  if (!r) { ctx.fillStyle = "#8a90a6"; ctx.fillText("当前无监听房间", 40, 140); }
+  if (!r) { ctx.fillStyle = "#6b7280"; ctx.fillText("当前无监听房间", 40, 140); }
   else {
     const viewers = Object.values(r.viewers);
     const kpis = [["在线", r.online, C.cyan], ["粉丝", viewers.filter(v => v.isFollower).length, C.primary], ["礼物", r.counters.giftValue || 0, C.amber], ["弹幕", r.counters.chat, C.primary2], ["付费", viewers.filter(v => v.totalRecharge || v.payScore).length, C.rose]];
     kpis.forEach((k, i) => {
       const x = 40 + i * 170, y = 130, w = 150, h = 84;
-      ctx.fillStyle = "rgba(255,255,255,0.04)"; ctx.strokeStyle = "rgba(140,150,200,0.2)";
+      ctx.fillStyle = "rgba(148,163,184,0.10)"; ctx.strokeStyle = "rgba(148,163,184,0.45)";
       ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
-      ctx.fillStyle = "#8a90a6"; ctx.font = "400 12px sans-serif"; ctx.fillText(k[0], x + 14, y + 26);
+      ctx.fillStyle = "#6b7280"; ctx.font = "400 12px sans-serif"; ctx.fillText(k[0], x + 14, y + 26);
       ctx.fillStyle = k[2]; ctx.font = "700 26px 'JetBrains Mono', monospace"; ctx.fillText(String(k[1]), x + 14, y + 62);
     });
-    ctx.fillStyle = "#8a90a6"; ctx.font = "400 12px sans-serif"; ctx.fillText("TOP 观众", 40, 250);
+    ctx.fillStyle = "#6b7280"; ctx.font = "400 12px sans-serif"; ctx.fillText("TOP 观众", 40, 250);
     Object.values(r.viewers).sort((a, b) => importance(b) - importance(a)).slice(0, 6).forEach((v, i) => {
       const name = v.mystery ? (v.desensitized || "神秘人") : (v.nickname || "神秘人");
-      ctx.fillStyle = "#e7eaf6"; ctx.font = "400 14px sans-serif"; ctx.fillText((i + 1) + ". " + name, 40, 280 + i * 26);
-      ctx.fillStyle = "#8a90a6"; ctx.font = "400 12px 'JetBrains Mono', monospace";
+      ctx.fillStyle = "#1f2937"; ctx.font = "400 14px sans-serif"; ctx.fillText((i + 1) + ". " + name, 40, 280 + i * 26);
+      ctx.fillStyle = "#6b7280"; ctx.font = "400 12px 'JetBrains Mono', monospace";
       ctx.fillText((v.totalRecharge ? "付费 " : "") + "互动 " + v.score, 340, 280 + i * 26);
     });
   }
