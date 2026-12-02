@@ -449,13 +449,36 @@ class LiveHub:
         })
 
     def on_identity(self, viewer_key, ident):
-        """主页资料拿到了：推给前端，让榜上的名字立刻变成真名。"""
+        """主页资料拿到了：先把身份同步到同一个人的所有行，再推给前端。"""
+        ident = ident or {}
+        # 关键：解析结果落在 u:<uid> 行，界面读的是 w:<webcast_uid> 行，
+        # 不横向同步的话前端只会收到一个"匹配不上"的 key，名单永远不变。
+        webcast_uid = ""
+        try:
+            row = self.store.viewer(viewer_key) or {}
+            webcast_uid = row.get("webcast_uid") or ""
+            if webcast_uid:
+                self.store.propagate_identity(
+                    webcast_uid,
+                    real_nickname=ident.get("real_nickname") or "",
+                    sec_uid=ident.get("sec_uid") or row.get("sec_uid") or "",
+                    uid=ident.get("uid") or row.get("uid") or "",
+                    signature=ident.get("signature") or "",
+                    follower_count=(ident.get("follower_count")
+                                    if ident.get("follower_count") is not None else -1),
+                    identity_source="profile",
+                )
+        except Exception:  # noqa: BLE001
+            pass
         self._enqueue({
             "type": "identity_found", "ts": time.time(),
-            "viewer_key": viewer_key, "short_id": short_key(viewer_key, 8),
+            "viewer_key": viewer_key, "webcast_uid": webcast_uid,
+            "short_id": short_key(viewer_key, 8),
             "real_nickname": ident.get("real_nickname") or "",
             "follower_count": ident.get("follower_count"),
             "signature": ident.get("signature") or "",
+            "profile_url": ("https://www.douyin.com/user/" + ident["sec_uid"])
+                           if ident.get("sec_uid") else "",
         })
         # 解析是后台连续发生的，全量名单别每次都推：每个房间最多 2.5 秒一次
         now = time.time()

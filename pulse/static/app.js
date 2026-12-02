@@ -988,8 +988,15 @@ function handleServerMsg(m) {
   } else if (m.type === "identity_found") {
     const room = activeRoom();
     if (room) {
-      const hit = room.serverViewers.find(v => v.viewer_key === m.viewer_key);
-      if (hit) { hit.real_nickname = m.real_nickname; hit.identity_status = "known"; hit.name = m.real_nickname || hit.name; }
+      // 同一个人可能是 w:<webcast_uid> / u:<uid> 两行，按 webcast_uid 也匹配一次
+      const hit = room.serverViewers.find(v => v.viewer_key === m.viewer_key) ||
+        (m.webcast_uid ? room.serverViewers.find(v => v.webcast_uid && v.webcast_uid === m.webcast_uid) : null);
+      if (hit) {
+        hit.real_nickname = m.real_nickname;
+        hit.identity_status = "known";
+        hit.name = m.real_nickname || hit.name;
+        if (m.profile_url) hit.profile_url = m.profile_url;
+      }
       renderViewers(room);
     }
     toast("认出一个人：" + (m.real_nickname || m.viewer_key.slice(-8)));
@@ -1492,6 +1499,17 @@ function init() {
   updateConnUI();
   connectWS();
   setInterval(mainLoop, 500);
+  // 每 12 秒静默拉一次名单：后台身份回填一直在跑（约 60 人/分钟），
+  // 这样新解析出的真名会自动刷出来，不用手动刷新页面。
+  setInterval(refreshViewersQuiet, 12000);
+}
+
+function refreshViewersQuiet() {
+  if (!State.connected) return;
+  const room = activeRoom();
+  if (!room || room.state === "idle") return;
+  if (document.hidden) return;   // 页面在后台时不打扰
+  send({ type: "viewers", live_id: room.liveId });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

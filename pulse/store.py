@@ -350,6 +350,40 @@ class Store:
         self._webcast_identity[webcast_uid] = (now, row)
         return row
 
+    def propagate_identity(self, webcast_uid, real_nickname="", sec_uid="", uid="",
+                           signature="", follower_count=-1, identity_source="profile"):
+        """把刚解析出的身份同步到同一 webcast_uid 的所有行，并立刻落盘。
+
+        界面读的是 `w:<webcast_uid>` 那行，解析结果却写在 `u:<uid>` 行 ——
+        不横向同步的话，界面上永远是匿名。
+        """
+        if not webcast_uid:
+            return 0
+        n = 0
+        try:
+            with self._lock:
+                cur = self._conn.execute(
+                    """
+                    update viewers set
+                        real_nickname = case when real_nickname = '' then ? else real_nickname end,
+                        sec_uid       = case when sec_uid = '' then ? else sec_uid end,
+                        uid           = case when uid = '' or uid = '111111' then ? else uid end,
+                        signature     = case when signature = '' then ? else signature end,
+                        identity_source = case when identity_source = '' then ? else identity_source end,
+                        follower_count  = case when follower_count < 0 then ? else follower_count end
+                    where webcast_uid = ?
+                    """,
+                    (real_nickname or "", sec_uid or "", uid or "",
+                     signature or "", identity_source or "profile",
+                     int(follower_count if follower_count is not None else -1),
+                     webcast_uid))
+                n = cur.rowcount or 0
+                self._conn.commit()
+        except Exception:  # noqa: BLE001
+            return 0
+        self._webcast_identity.pop(webcast_uid, None)
+        return n
+
     def _merge_identity(self, viewer):
         """事件里的 viewer 只有直播显示名，别把已解析的真实身份覆盖掉。"""
         cached = self._identity.get(viewer.get("viewer_key")) or {}
