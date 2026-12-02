@@ -153,6 +153,7 @@ class Store:
         self._visits = {}            # (room_id, viewer_key) -> delta dict
         self._viewers = {}           # viewer_key -> viewer dict（后写覆盖）
         self._identity = {}          # viewer_key -> 身份字段缓存（跨 flush 保留，避免被事件覆盖）
+        self._webcast_identity = {}  # webcast_uid -> (ts, identity)，同一人跨行复用身份
         self._rooms = {}             # room_id -> delta dict
         self._since_prune = 0
         self._flush_interval = flush_interval
@@ -316,12 +317,49 @@ class Store:
                 self._identity[key] = dict(self._identity.get(key) or {}, **viewer)
                 self._viewers[key] = dict(self._viewers.get(key) or {}, **viewer)
 
+    def identity_by_webcast(self, webcast_uid):
+        """同一个 webcast_uid 在别的行里已经解析出真实身份时，把它捞回来。
+
+        同一个人可能有两行：
+            w:<webcast_uid>  匿名房间来的，只有脱敏名
+            u:<uid>          普通房间来的，已解析出真实昵称 + sec_uid
+        两行的 webcast_uid 相同，身份要互相补，否则界面永远显示匿名。
+        """
+        if not webcast_uid:
+            return {}
+        now = time.time()
+        hit = self._webcast_identity.get(webcast_uid)
+        if hit and now - hit[0] < 60:
+            return hit[1]
+        row = {}
+        try:
+            with self._lock:
+                cur = self._conn.execute(
+                    """
+                    select real_nickname, sec_uid, uid, identity_source, signature,
+                           follower_count, pay_grade_level, honor_level, fan_club_level
+                    from viewers
+                    where webcast_uid = ? and real_nickname <> ''
+                    order by pay_grade_level desc, last_seen desc
+                    limit 1
+                    """, (webcast_uid,))
+                r = cur.fetchone()
+                row = dict(r) if r else {}
+        except Exception:  # noqa: BLE001
+            row = {}
+        self._webcast_identity[webcast_uid] = (now, row)
+        return row
+
     def _merge_identity(self, viewer):
         """事件里的 viewer 只有直播显示名，别把已解析的真实身份覆盖掉。"""
         cached = self._identity.get(viewer.get("viewer_key")) or {}
+        merged = dict(viewer)
+        if not merged.get("real_nickname") and merged.get("webcast_uid"):
+            sib = self.identity_by_webcast(merged["webcast_uid"])
+            if sib and sib.get("real_nickname"):
+                cached = dict(sib, **cached) if cached else sib
         if not cached:
             return viewer
-        merged = dict(viewer)
         for field in ("real_nickname", "identity_source", "identity_json", "signature",
                       "note", "uid", "sec_uid", "webcast_uid", "nickname"):
             if not merged.get(field):
