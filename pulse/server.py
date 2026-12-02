@@ -75,6 +75,8 @@ def _viewer_public(row, online=False, online_rank=0):
         "identity_source": row.get("identity_source") or "",
         "uid": row.get("uid") or "",
         "sec_uid": row.get("sec_uid") or "",
+        # 有 sec_uid 就给出可直接打开的主页地址，前端渲染成可点链接
+        "profile_url": ("https://www.douyin.com/user/" + row["sec_uid"]) if row.get("sec_uid") else "",
         "webcast_uid": row.get("webcast_uid") or "",
         "visits_30d": int(row.get("visits_30d") or 0),
         "diamond": int(row.get("diamond") or 0),

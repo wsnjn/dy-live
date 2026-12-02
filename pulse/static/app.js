@@ -363,16 +363,29 @@ function userBadges(v) {
   if (!out.length && v.follower_count > 0) out.push(`<span class="badge often">粉${v.follower_count}</span>`);
   return out.length ? `<span class="v-badges">${out.join("")}</span>` : "";
 }
+// 抖音主页链接：只有拿到 sec_uid 才能拼（webcast_uid / uid=111111 都跳不过去）
+function profileUrl(v) {
+  if (v && v.profile_url) return v.profile_url;
+  const sec = (v && (v.sec_uid || (String(v.viewer_key || "").startsWith("s:") ? String(v.viewer_key).slice(2) : ""))) || "";
+  return sec ? `https://www.douyin.com/user/${sec}` : "";
+}
+function profileLink(v, label = "主页") {
+  const url = profileUrl(v);
+  if (!url) return "";
+  return `<a class="profile-link" href="${esc(url)}" target="_blank" rel="noreferrer" title="打开抖音主页" onclick="event.stopPropagation()">${esc(label)} ↗</a>`;
+}
 function identityCell(v) {
   if (v.identity_status === "known") {
-    return `<span class="id-known" title="${esc(v.real_nickname || "")}">✅ ${esc(v.real_nickname || v.name)}</span>`;
+    return `<span class="id-known" title="${esc(v.real_nickname || "")}">✅ ${esc(v.real_nickname || v.name)}</span>${profileLink(v)}`;
   }
-  if (v.masked) return '<span class="id-masked">🔒 匿名</span>';
+  if (v.masked) return '<span class="id-masked" title="平台只下发脱敏昵称，没有 sec_uid">🔒 匿名</span>';
   if (v.identity_status === "pending") return '<span class="id-pending">待解析</span>';
   return '<span class="cell-dim">未知</span>';
 }
 function viewerRow(v) {
+  // 有真实昵称就显示真实昵称（真名在上、脱敏名放小字），这样一眼能认人并能跳主页
   const name = v.real_nickname || v.name || "匿名";
+  const maskedName = v.real_nickname && v.nickname && v.nickname !== v.real_nickname ? `（${v.nickname}）` : "";
   const visit = `<span class="v-visits">${v.visits_30d > 1 ? "第" + v.visits_30d + "次" : "第1次"}</span>`;
   // 贡献：优先用平台榜单给的贡献值（含开始监听前送的礼物）；
   // 平台没给这个人（不在榜上）时，退回"本次监听累计"，并用 ≈ 标出来
@@ -398,7 +411,7 @@ function viewerRow(v) {
   ].filter(Boolean).join("\n");
   return `<div class="viewer-row${selectedKey === v.viewer_key ? " selected" : ""}" data-key="${esc(v.viewer_key)}" title="${esc(tip)}">` +
     `<div class="v-user"><span class="avatar">${avatarSVG(v.viewer_key || name, v.masked && !v.real_nickname)}</span>` +
-    `<div class="v-names"><span class="v-name">${online ? '<i class="online-dot"></i>' : ""}${esc(name)}</span>` +
+    `<div class="v-names"><span class="v-name">${online ? '<i class="online-dot"></i>' : ""}${esc(name)}<i class="v-masked-alias">${esc(maskedName)}</i></span>` +
     `<span class="v-short" title="${esc(v.uid ? "uid " + v.uid : "")}${esc(v.webcast_uid ? " webcast_uid " + v.webcast_uid : "")}">${esc(v.short_id || "")}${v.rank_no ? " · 榜" + v.rank_no : ""}</span></div>${userBadges(v)}</div>` +
     `<span>${identityCell(v)}</span><span>${visit}</span><span>${diamond}</span>` +
     `<span>${chat}</span>${last}<span>${tagHTML(v.tags)}</span></div>`;
@@ -579,19 +592,32 @@ function openAnnotate() {
   $("annotUid").value = d.uid || "";
   $("annotPay").value = d.pay_grade_level || "";
   $("annotNote").value = d.note || "";
+  // 主页链接/ sec_uid：贴上就能在名单里直接跳主页（后台确认身份时顺手复制过来）
+  const prof = $("annotProfile");
+  if (prof) prof.value = d.sec_uid ? "https://www.douyin.com/user/" + d.sec_uid : "";
   $("annotateModal").hidden = false;
   setTimeout(() => $("annotName").focus(), 30);
+}
+// 从「主页链接 / MS4wLj… / 用户主页URL」里取出 sec_uid
+function parseSecUid(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.includes("/user/")) return s.split("/user/").pop().split(/[?#]/)[0];
+  if (s.startsWith("MS4wLj")) return s.split(/[?#\s]/)[0];
+  return "";
 }
 function closeAnnotate() { $("annotateModal").hidden = true; }
 function saveAnnotate() {
   if (!selectedKey) return;
   const name = $("annotName").value.trim();
   if (!name) { toast("先填真实昵称"); return; }
+  const sec = parseSecUid(($("annotProfile") || {}).value || "");
   send({
     type: "identity", viewer_key: selectedKey,
     payload: {
       real_nickname: name,
       uid: $("annotUid").value.trim(),
+      sec_uid: sec,
       pay_grade_level: parseInt($("annotPay").value, 10) || 0,
       note: $("annotNote").value.trim(),
     },
