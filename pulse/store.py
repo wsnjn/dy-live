@@ -314,8 +314,79 @@ class Store:
         if viewer and viewer.get("viewer_key"):
             with self._lock:
                 key = viewer["viewer_key"]
+                wc = viewer.get("webcast_uid") or ""
+                if wc and key.startswith("w:"):
+                    self._absorb_duplicate(key, wc)
                 self._identity[key] = dict(self._identity.get(key) or {}, **viewer)
                 self._viewers[key] = dict(self._viewers.get(key) or {}, **viewer)
+
+    def _absorb_duplicate(self, canon_key, webcast_uid):
+        """写入时顺手合并：同一 webcast_uid 的老行（u:/s:）直接并进 w: 行。
+
+        这样即使历史数据是 u: 前缀，新事件一进来就自动归一，不会再分裂。
+        """
+        try:
+            with self._lock:
+                rows = self._conn.execute(
+                    "select viewer_key, real_nickname, sec_uid, uid, identity_source, signature,"
+                    " follower_count, pay_grade_level, honor_level, fan_club_level, first_seen,"
+                    " nickname from viewers where webcast_uid = ? and viewer_key <> ?",
+                    (webcast_uid, canon_key)).fetchall()
+                if not rows:
+                    return 0
+                moved = 0
+                for r in rows:
+                    old = r["viewer_key"]
+                    # 身份字段优先保留有值的
+                    self._conn.execute("""
+                        insert into viewers (viewer_key, uid, sec_uid, webcast_uid, nickname, masked,
+                            real_nickname, identity_source, pay_grade_level, honor_level, fan_club_level,
+                            follower_count, signature, first_seen, last_seen)
+                        values (?,?,?,?,'',0,?,?,?,?,?,?,?,?,?)
+                        on conflict(viewer_key) do update set
+                            real_nickname = case when viewers.real_nickname='' then excluded.real_nickname else viewers.real_nickname end,
+                            sec_uid       = case when viewers.sec_uid='' then excluded.sec_uid else viewers.sec_uid end,
+                            uid           = case when viewers.uid='' or viewers.uid='111111' then excluded.uid else viewers.uid end,
+                            identity_source = case when viewers.identity_source='' then excluded.identity_source else viewers.identity_source end,
+                            pay_grade_level = max(viewers.pay_grade_level, excluded.pay_grade_level),
+                            honor_level = max(viewers.honor_level, excluded.honor_level),
+                            fan_club_level = max(viewers.fan_club_level, excluded.fan_club_level),
+                            follower_count = max(viewers.follower_count, excluded.follower_count),
+                            first_seen = min(nullif(viewers.first_seen,0), nullif(excluded.first_seen,0))
+                    """, (canon_key, r["uid"] or "", r["sec_uid"] or "", webcast_uid,
+                          r["real_nickname"] or "", r["identity_source"] or "",
+                          int(r["pay_grade_level"] or 0), int(r["honor_level"] or 0),
+                          int(r["fan_club_level"] or 0), int(r["follower_count"] or -1),
+                          r["signature"] or "", int(r["first_seen"] or 0), int(r["first_seen"] or 0)))
+                    # visits 迁移（冲突合并计数）
+                    for v in self._conn.execute("select * from visits where viewer_key = ?", (old,)).fetchall():
+                        clash = self._conn.execute(
+                            "select 1 from visits where room_id=? and viewer_key=?",
+                            (v["room_id"], canon_key)).fetchone()
+                        if clash:
+                            self._conn.execute("""
+                                update visits set
+                                    first_seen=min(first_seen,?), last_seen=max(last_seen,?),
+                                    event_count=event_count+?, chat_count=chat_count+?,
+                                    gift_count=gift_count+?, diamond=diamond+?, like_count=like_count+?
+                                where room_id=? and viewer_key=?""",
+                                (v["first_seen"], v["last_seen"], v["event_count"], v["chat_count"],
+                                 v["gift_count"], v["diamond"], v["like_count"], v["room_id"], canon_key))
+                            self._conn.execute("delete from visits where room_id=? and viewer_key=?",
+                                               (v["room_id"], old))
+                        else:
+                            self._conn.execute("update visits set viewer_key=? where room_id=? and viewer_key=?",
+                                               (canon_key, v["room_id"], old))
+                    self._conn.execute("update events set viewer_key=? where viewer_key=?", (canon_key, old))
+                    self._conn.execute("delete from viewers where viewer_key=?", (old,))
+                    self._identity.pop(old, None)
+                    self._viewers.pop(old, None)
+                    moved += 1
+                self._conn.commit()
+                self._webcast_identity.pop(webcast_uid, None)
+                return moved
+        except Exception:  # noqa: BLE001
+            return 0
 
     def identity_by_webcast(self, webcast_uid):
         """同一个 webcast_uid 在别的行里已经解析出真实身份时，把它捞回来。

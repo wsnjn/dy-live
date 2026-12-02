@@ -64,12 +64,14 @@ def viewer_key(user):
 
     优先真实 uid；脱敏房间退到 webcast_uid；再退 sec_uid；最后昵称。
     """
-    uid = _s(user.get("uid"))
-    if uid and uid not in ("0", ANON_UID):
-        return "u:" + uid
+    # 优先 webcast_uid：匿名房间和普通房间都会下发同一个 webcast_uid，
+    # 用它当主键才不会「同一个人拆成 u:/w: 两行」（2026-12-02 实测踩过）。
     webcast_uid = _s(user.get("webcast_uid"))
     if webcast_uid:
         return "w:" + webcast_uid
+    uid = _s(user.get("uid"))
+    if uid and uid not in ("0", ANON_UID):
+        return "u:" + uid
     sec = _s(user.get("sec_uid"))
     if sec:
         return "s:" + sec
