@@ -278,6 +278,11 @@ class DouyinLive:
 
     def start_ws(self):
         room_info = DouyinAPI.get_live_info(self.auth_, self.live_id)
+        if not room_info or not room_info.get('room_id'):
+            raise RuntimeError(
+                f'无法解析直播间 {self.live_id}：可能未开播、链接不对，或 Cookie 已失效。'
+                '（live_id 用 live.douyin.com/<这串数字>，不是内部 room_id）'
+            )
         room_id = room_info['room_id']
         user_id = room_info['user_id']
         ttwid = room_info['ttwid']

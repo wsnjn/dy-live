@@ -35,6 +35,7 @@ function newRoom(id) {
     liveId: id, state: "idle", message: "", online: 0, lastOnlineTs: 0,
     counters: { chat: 0, gift: 0, giftValue: 0, like: 0, follow: 0, member: 0 },
     buckets: [], words: {}, viewers: {}, timeline: [], danmaku: [], lastDm: null,
+    pkEvents: [], pkLatest: null,
   };
 }
 function getRoom(id) {
@@ -499,6 +500,16 @@ function handleServerMsg(m) {
   } else if (m.type === "event") {
     if (!State.activeId) State.activeId = m.live_id;
     ingest(m.data, m.live_id);
+  } else if (m.type === "pk") {
+    ingestPk(m.live_id, m.data);
+  } else if (m.type === "crawl_result") {
+    renderCrawlResult(m);
+  } else if (m.type === "im_msg") {
+    renderImMessage(m);
+  } else if (m.type === "im_status") {
+    updateImStatus(m);
+  } else if (m.type === "im_sent") {
+    renderImSent(m);
   }
 }
 
@@ -510,6 +521,7 @@ function togglePanels() {
   $("danmakuCard").hidden = !has;
   $("trendCard").hidden = !has;
   $("cloudCard").hidden = !has;
+  $("pkCard").hidden = !(has && activeRoom().pkEvents.length > 0);
 }
 function updateConnUI() {
   const r = activeRoom();
@@ -538,7 +550,7 @@ function refreshActive() {
   renderTabs();
   updateConnUI();
   const r = activeRoom();
-  if (r) { renderKPI(r); renderViewers(r); renderDanmaku(r); renderTimeline(r); renderWordCloud(r); drawTrend(r); drawWave(r); }
+  if (r) { renderKPI(r); renderViewers(r); renderDanmaku(r); renderTimeline(r); renderWordCloud(r); drawTrend(r); drawWave(r); renderPk(r); }
 }
 
 // ---------------- 灵动岛 ----------------
@@ -782,6 +794,140 @@ function screenshotBoard() {
   toast("看板快照已导出");
 }
 
+// ---------------- PK 实时事件 ----------------
+function pkLabel(t) {
+  return { start: "PK 开始", status: "PK 状态", scores: "PK 比分", armies: "PK 贡献", finish: "PK 结束" }[t] || t;
+}
+function ingestPk(liveId, data) {
+  const room = getRoom(liveId);
+  room.pkEvents.push({ ts: Date.now(), data });
+  if (room.pkEvents.length > 60) room.pkEvents.shift();
+  room.pkLatest = data;
+  if (liveId === State.activeId) { renderPk(room); togglePanels(); }
+}
+function renderPk(room) {
+  const card = $("pkCard");
+  const has = room && room.pkEvents.length > 0;
+  if (card) card.hidden = !has;
+  if (!has) { if (card) { $("pkScoreboard").innerHTML = ""; $("pkEvents").innerHTML = ""; } return; }
+  const d = room.pkLatest || {};
+  const scores = d.scores || [];
+  const board = (scores.length ? scores.map(s => {
+    const val = s.score_blur_text || s.score_relative_text || s.score || "0";
+    return '<div class="pk-player"><span class="pk-anchor">' + esc(s.anchor_id || "主播") + '</span><span class="pk-score">' + esc(String(val)) + '</span></div>';
+  }).join("") : '<div class="pk-player"><span class="pk-anchor">等待比分</span><span class="pk-score">--</span></div>');
+  $("pkScoreboard").innerHTML =
+    '<div class="pk-battle">battle ' + esc(d.battle_id || d.context_battle_id || "?") + '</div>' + board;
+  const evs = room.pkEvents.slice(-24).map(e => {
+    const dd = e.data || {};
+    let txt = pkLabel(dd.type);
+    if (dd.type === "start" || dd.type === "status") txt += " · 状态=" + (dd.battle_status ?? "?") + " · 时长=" + (dd.duration ?? "?") + "s";
+    if (dd.type === "finish") txt += " · 结果=" + (dd.end_reason ?? "?");
+    if (dd.anchors && dd.anchors.length) txt += " · 贡献快照 " + dd.anchors.length + " 主播";
+    return '<div class="pk-event"><span class="pk-ev-time">' + timeStr(e.ts) + '</span><span class="pk-ev-txt">' + esc(txt) + '</span></div>';
+  }).join("");
+  $("pkEvents").innerHTML = evs;
+  $("pkEvents").scrollTop = $("pkEvents").scrollHeight;
+}
+
+// ---------------- 数据采集 ----------------
+function crawlItemHTML(kind, it) {
+  it = it || {};
+  if (kind === "work" || kind === "user_works") {
+    const title = it.title || it.desc || "无标题";
+    return '<div class="crawl-item">' +
+      '<div class="ci-cover">' + (it.video_cover ? '<img src="' + esc(it.video_cover) + '" onerror="this.style.display=\'none\'" alt="">' : "") + '</div>' +
+      '<div class="ci-body"><div class="ci-title">' + esc(title) + '</div>' +
+      '<div class="ci-meta">👍' + (it.digg_count || 0) + ' · 💬' + (it.comment_count || 0) + ' · ⭐' + (it.collect_count || 0) + ' · ' + esc(it.nickname || "") + '</div>' +
+      '<div class="ci-url"><a href="' + esc(it.work_url || "#") + '" target="_blank">' + esc(it.work_url || "") + '</a></div></div></div>';
+  }
+  if (kind === "user") {
+    return '<div class="crawl-item">' +
+      '<div class="ci-cover">' + (it.avatar ? '<img src="' + esc(it.avatar) + '" onerror="this.style.display=\'none\'" alt="">' : "") + '</div>' +
+      '<div class="ci-body"><div class="ci-title">' + esc(it.nickname || "未知用户") + '</div>' +
+      '<div class="ci-meta">粉丝 ' + (it.follower_count || 0) + ' · 作品 ' + (it.aweme_count || 0) + '</div>' +
+      '<div class="ci-url"><a href="' + esc(it.user_url || "#") + '" target="_blank">' + esc(it.user_url || "") + '</a></div></div></div>';
+  }
+  return '<div class="crawl-item">' +
+    '<div class="ci-cover">' + (it.cover ? '<img src="' + esc(it.cover) + '" onerror="this.style.display=\'none\'" alt="">' : "") + '</div>' +
+    '<div class="ci-body"><div class="ci-title">' + esc(it.title || "直播间") + '</div>' +
+    '<div class="ci-meta">在线 ' + (it.user_count || 0) + '</div>' +
+    '<div class="ci-url"><a href="' + esc(it.live_url || "#") + '" target="_blank">' + esc(it.live_url || "") + '</a></div></div></div>';
+}
+function renderCrawlResult(msg) {
+  $("crawlStatus").textContent = msg.error ? ("采集失败：" + msg.error) : ("采集完成 · " + (msg.count || 0) + " 条");
+  $("crawlCount").textContent = (msg.count || 0) + " 条";
+  const items = msg.items || [];
+  const box = $("crawlList");
+  if (!items.length) { box.innerHTML = '<div class="queue-placeholder">' + (msg.error ? "出错" : "无结果") + '</div>'; return; }
+  box.innerHTML = items.map(it => crawlItemHTML(msg.kind, it)).join("");
+}
+function initCrawlPanel() {
+  $("crawlBtn").addEventListener("click", () => {
+    const query = $("crawlQuery").value.trim();
+    if (!query) { toast("请输入关键词或主页链接"); return; }
+    const kind = $("crawlKind").value;
+    const num = parseInt($("crawlNum").value || "10", 10);
+    $("crawlStatus").textContent = "采集中 ...";
+    $("crawlList").innerHTML = '<div class="queue-placeholder">采集中，请稍候 ...</div>';
+    send({ type: "crawl", kind, query, num });
+  });
+}
+
+// ---------------- 私信 ----------------
+function imTypeLabel(t) {
+  return { text: "文本", emoji: "表情包", voice: "语音", image: "图片", video: "分享视频", read: "已读", json: "JSON" }[t] || t;
+}
+function imContentHTML(data) {
+  const tn = data.message_type_name || "text";
+  if (data.text) return '<div class="im-text">' + esc(data.text) + '</div>';
+  if (data.media_url) {
+    if (tn === "image" || tn === "emoji") return '<div class="im-media"><img src="' + esc(data.media_url) + '" onerror="this.style.display=\'none\'" alt=""></div>';
+    if (tn === "voice") return '<div class="im-media"><a href="' + esc(data.media_url) + '" target="_blank">🎤 语音消息</a></div>';
+    return '<div class="im-media"><a href="' + esc(data.media_url) + '" target="_blank">' + esc(data.media_url) + '</a></div>';
+  }
+  if (data.item_id) return '<div class="im-text">分享视频 ID: ' + esc(String(data.item_id)) + '</div>';
+  if (tn === "read") return '<div class="im-text dim">对方已读 #' + (data.read_index || 0) + '</div>';
+  return '<div class="im-text">[' + esc(imTypeLabel(tn)) + ']</div>';
+}
+function renderImMessage(msg) {
+  const d = msg.data || {};
+  const box = $("imList");
+  if (!box) return;
+  const ts = d.ts ? d.ts * 1000 : Date.now();
+  const el = document.createElement("div");
+  el.className = "im-msg";
+  el.innerHTML = '<div class="im-head"><span class="im-sender">' + esc(d.sender_id || "未知") + '</span>' +
+    '<span class="im-type">' + esc(imTypeLabel(d.message_type_name || "")) + '</span>' +
+    '<span class="im-time">' + timeStr(ts) + '</span></div>' + imContentHTML(d);
+  box.appendChild(el);
+  while (box.children.length > 200) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+function updateImStatus(msg) {
+  const cls = { connected: "on", connecting: "connecting", error: "error", off: "off", closed: "off" }[msg.state] || "off";
+  $("imStatusLight").className = "status-dot sm " + cls;
+  $("imStatusText").textContent = msg.message || msg.state || "未连接";
+}
+function renderImSent(msg) {
+  $("imSendStatus").textContent = msg.ok ? ("发送成功 → " + (msg.to_user_id || "")) : ("发送失败：" + (msg.error || "未知"));
+}
+function initImPanel() {
+  $("imStartBtn").addEventListener("click", () => { send({ type: "im_start" }); });
+  $("imStopBtn").addEventListener("click", () => { send({ type: "im_stop" }); });
+  $("imSendBtn").addEventListener("click", () => {
+    const to = $("imTo").value.trim();
+    const content = $("imContent").value.trim();
+    if (!to) { toast("请输入对方 uid 或主页链接"); return; }
+    if (!content) { toast("请输入消息内容"); return; }
+    $("imSendStatus").textContent = "发送中 ...";
+    send({ type: "im_send", to, content });
+    $("imContent").value = "";
+  });
+  $("imClear").addEventListener("click", () => { $("imList").innerHTML = ""; });
+}
+
+
 // ---------------- 主循环 / 启动 ----------------
 function mainLoop() {
   const r = activeRoom();
@@ -814,6 +960,8 @@ function init() {
   initMiniDrag();
   initContextMenu();
   initToggles();
+  initCrawlPanel();
+  initImPanel();
   $("trendLegend").innerHTML =
     '<span><i style="background:' + C.cyan + '"></i>弹幕</span>' +
     '<span><i style="background:' + C.amber + '"></i>礼物</span>' +

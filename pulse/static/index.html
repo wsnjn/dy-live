@@ -53,6 +53,8 @@
       </div>
       <nav class="nav">
         <button class="nav-item active" data-panel="dashboard"><span class="ni-ico">📊</span><span class="ni-txt">数据监听</span></button>
+        <button class="nav-item" data-panel="crawl"><span class="ni-ico">📥</span><span class="ni-txt">数据采集</span></button>
+        <button class="nav-item" data-panel="im"><span class="ni-ico">💬</span><span class="ni-txt">私信</span></button>
         <button class="nav-item locked" data-panel="ai-avatar"><span class="ni-ico">🤖</span><span class="ni-txt">AI 分身</span><span class="ni-lock">🔒</span></button>
         <button class="nav-item locked" data-panel="companion"><span class="ni-ico">💗</span><span class="ni-txt">AI 伴侣</span><span class="ni-lock">🔒</span></button>
         <button class="nav-item locked" data-panel="history"><span class="ni-ico">🕘</span><span class="ni-txt">历史复盘</span><span class="ni-lock">🔒</span></button>
@@ -141,6 +143,15 @@
             <div class="cloud" id="wordcloud"></div>
           </div>
         </div>
+
+        <!-- PK 实时事件（新增） -->
+        <div class="card glass pk-card" id="pkCard" hidden>
+          <div class="card-title">PK 实时事件 <span class="card-sub">LIVE · 比分 / 状态 / 贡献快照</span></div>
+          <div class="pk-body">
+            <div class="pk-scoreboard" id="pkScoreboard"></div>
+            <div class="pk-events" id="pkEvents"></div>
+          </div>
+        </div>
       </section>
       <!-- AI 分身控制台（占位） -->
       <section class="panel" id="panel-ai-avatar" hidden>
@@ -193,6 +204,56 @@
           <div class="info-row"><span>WebSocket</span><code id="infoWs">--</code></div>
           <div class="info-row"><span>协议</span><code id="infoProto">wss</code></div>
           <div class="info-row"><span>监听房间数</span><code id="infoRooms">0</code></div>
+        </div>
+      </section>
+
+      <!-- 数据采集（新增） -->
+      <section class="panel" id="panel-crawl" hidden>
+        <div class="card glass crawl-form-card">
+          <div class="card-title">数据采集 <span class="card-sub">搜索作品 / 用户 / 直播 / 用户全部作品</span></div>
+          <div class="crawl-form">
+            <input id="crawlQuery" class="glass-input" type="text" placeholder="关键词 或 用户主页链接">
+            <select id="crawlKind" class="glass-input">
+              <option value="work">搜索作品</option>
+              <option value="user">搜索用户</option>
+              <option value="live">搜索直播</option>
+              <option value="user_works">用户全部作品（填主页链接）</option>
+            </select>
+            <input id="crawlNum" class="glass-input" type="number" min="1" max="50" value="10" title="数量">
+            <button class="primary-btn" id="crawlBtn">▶ 开始采集</button>
+          </div>
+          <div class="crawl-status" id="crawlStatus">等待采集</div>
+        </div>
+        <div class="card glass crawl-result-card">
+          <div class="card-title">采集结果 <span class="card-sub" id="crawlCount">0 条</span></div>
+          <div class="crawl-list" id="crawlList"></div>
+        </div>
+      </section>
+
+      <!-- 私信（新增） -->
+      <section class="panel" id="panel-im" hidden>
+        <div class="card glass im-connect-card">
+          <div class="card-title">私信连接 <span class="card-sub">WebSocket 实时收发</span></div>
+          <div class="rp-row">
+            <button class="primary-btn" id="imStartBtn">▶ 连接私信</button>
+            <button class="ghost-btn" id="imStopBtn">■ 断开</button>
+          </div>
+          <div class="rp-status"><span class="status-dot sm" id="imStatusLight"></span><span id="imStatusText">未连接</span></div>
+        </div>
+        <div class="card glass im-send-card">
+          <div class="card-title">发送私信 <span class="card-sub">对方数字 uid 或主页链接</span></div>
+          <div class="crawl-form">
+            <input id="imTo" class="glass-input" type="text" placeholder="对方 uid / 主页链接">
+            <input id="imContent" class="glass-input" type="text" placeholder="消息内容">
+            <button class="primary-btn" id="imSendBtn">发送</button>
+          </div>
+          <div class="im-send-status" id="imSendStatus"></div>
+        </div>
+        <div class="card glass im-chat-card">
+          <div class="card-title">收到消息 <span class="card-sub">LIVE</span>
+            <button class="chip" id="imClear">🗑 清空</button>
+          </div>
+          <div class="im-list" id="imList"></div>
         </div>
       </section>
     </main>

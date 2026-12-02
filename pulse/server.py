@@ -29,6 +29,9 @@ WS_PORT = 8766
 
 from dy_live.server import DouyinLive  # noqa: E402
 import utils.common_util as common_util  # noqa: E402
+from dy_apis.douyin_api import DouyinAPI  # noqa: E402
+from dy_apis.douyin_recv_msg import DouyinRecvMsg  # noqa: E402
+from utils.data_util import handle_work_info  # noqa: E402
 
 
 # 认证：只在 .env 存在 DY_COOKIES 时才构建 Auth，避免触发扫码登录流程卡住启动。
@@ -47,8 +50,9 @@ def _try_load_auth():
 class StoppableLive(DouyinLive):
     """带停止标志的直播监听器，避免 on_close 无限重连。"""
 
-    def __init__(self, live_id, auth_, on_live_event=None):
-        super().__init__(live_id, auth_, on_live_event=on_live_event)
+    def __init__(self, live_id, auth_, on_live_event=None, on_pk_event=None):
+        super().__init__(live_id, auth_, on_pk_event=on_pk_event,
+                         on_live_event=on_live_event)
         self._stopping = False
 
     def on_close(self, ws, close_status_code, close_msg):
@@ -81,8 +85,21 @@ class LiveHub:
         self.states = {}      # live_id -> state
         self.msgs = {}        # live_id -> 状态文案
         self.seq = 0
-        self.auth = None
+        self.auth = None       # 直播会话（DouyinLive 用）
+        self.main_auth = None  # 主站会话（私信 / 数据采集用）
         self.auth_ready = False
+        # 私信（IM）状态
+        self.im = None
+        self.im_thread = None
+        self.im_state = "off"   # off / connecting / connected / error
+
+    def _ensure_auth(self):
+        if self.auth is None:
+            self.auth = _try_load_auth()
+            self.auth_ready = self.auth is not None
+        if self.main_auth is None:
+            self.main_auth = getattr(common_util, "dy_auth", None) or self.auth
+        return self.auth_ready
 
     def _enqueue(self, payload):
         text = json.dumps(payload, ensure_ascii=False)
@@ -133,6 +150,13 @@ class LiveHub:
             "live_id": live_id, "data": ev,
         })
 
+    def on_pk_event(self, live_id, ev):
+        self.seq += 1
+        self._enqueue({
+            "type": "pk", "seq": self.seq, "ts": time.time(),
+            "live_id": live_id, "data": ev,
+        })
+
     def register(self, ws):
         with self.lock:
             self.clients.add(ws)
@@ -147,8 +171,7 @@ class LiveHub:
             self._enqueue({"type": "error", "message": "直播间 ID 为空"})
             return
         if not self.auth_ready:
-            self.auth = _try_load_auth()
-            self.auth_ready = self.auth is not None
+            self._ensure_auth()
         if not self.auth_ready:
             self._enqueue({"type": "error", "live_id": live_id,
                            "message": "未登录：请在 .env 配置 DY_COOKIES 后重启服务"})
@@ -161,7 +184,8 @@ class LiveHub:
 
         def work():
             live = StoppableLive(live_id, self.auth,
-                                 on_live_event=lambda ev, lid=live_id: self.on_live_event(lid, ev))
+                                 on_live_event=lambda ev, lid=live_id: self.on_live_event(lid, ev),
+                                 on_pk_event=lambda ev, lid=live_id: self.on_pk_event(lid, ev))
             self.lives[live_id] = live
             try:
                 self.push_status(live_id, state="listening", message=f"正在监听直播间 {live_id}")
@@ -188,6 +212,206 @@ class LiveHub:
             self.push_status(live_id, state="stopped", message="已停止监听")
 
 
+    # ---------------- 私信（IM） ----------------
+    def on_im_message(self, data):
+        self._enqueue({"type": "im_msg", "ts": time.time(), "data": data})
+
+    def push_im_status(self, state, message=""):
+        self.im_state = state
+        self._enqueue({"type": "im_status", "state": state,
+                       "message": message, "ts": time.time()})
+
+    def start_im(self):
+        if not self._ensure_auth():
+            self.push_im_status("error", "未登录：请在 .env 配置 DY_COOKIES 后重启服务")
+            return
+        if self.im is not None:
+            self.push_im_status(self.im_state, "私信连接已存在")
+            return
+        self.push_im_status("connecting", "正在连接私信 WebSocket ...")
+        try:
+            im = DouyinRecvMsg(
+                self.main_auth,
+                on_message=self.on_im_message,
+                on_status=lambda st: self.push_im_status(
+                    (st or {}).get("state", "unknown"),
+                    (st or {}).get("message", "")),
+            )
+        except Exception as e:
+            self.push_im_status("error", f"私信连接初始化失败：{e}")
+            return
+        self.im = im
+
+        def work():
+            try:
+                im.start()
+            except Exception as e:
+                self.push_im_status("error", f"私信连接异常：{e}")
+            finally:
+                self.im = None
+
+        self.im_thread = threading.Thread(target=work, daemon=True)
+        self.im_thread.start()
+
+    def stop_im(self):
+        im = self.im
+        if im is not None:
+            try:
+                im.stop()
+            except Exception:
+                pass
+        self.im = None
+        self.push_im_status("off", "已停止私信监听")
+
+    def _resolve_user_id(self, to):
+        to = str(to or "").strip()
+        if to.isdigit():
+            return int(to)
+        if to.startswith("http"):
+            info = DouyinAPI.get_user_info(self.main_auth, to)
+            return int(info["user"]["uid"])
+        raise ValueError("私信对象需要是数字 uid 或用户主页 URL")
+
+    def im_send(self, to, content):
+        if not self._ensure_auth():
+            self._enqueue({"type": "im_sent", "ok": False, "error": "未登录"})
+            return
+
+        def work():
+            try:
+                to_user_id = self._resolve_user_id(to)
+                conv_id, short_id, ticket = DouyinAPI.create_conversation(
+                    self.main_auth, to_user_id)
+                ok = DouyinAPI.send_msg(
+                    self.main_auth, conv_id, short_id, ticket, content)
+                self._enqueue({"type": "im_sent", "ok": bool(ok),
+                               "to_user_id": to_user_id, "ts": time.time()})
+            except Exception as e:
+                self._enqueue({"type": "im_sent", "ok": False,
+                               "error": str(e), "ts": time.time()})
+        threading.Thread(target=work, daemon=True).start()
+
+
+    # ---------------- 数据采集 ----------------
+    def crawl(self, payload):
+        if not self._ensure_auth():
+            self._enqueue({"type": "crawl_result",
+                           "error": "未登录", "ts": time.time()})
+            return
+        kind = (payload.get("kind") or "work").strip()
+        query = (payload.get("query") or "").strip()
+        num = max(1, min(int(payload.get("num") or 10), 50))
+        sort_type = str(payload.get("sort_type") or "0")
+        publish_time = str(payload.get("publish_time") or "0")
+        filter_duration = str(payload.get("filter_duration") or "")
+        search_range = str(payload.get("search_range") or "0")
+        content_type = str(payload.get("content_type") or "0")
+
+        def work():
+            try:
+                if kind == "work":
+                    items = DouyinAPI.search_some_general_work(
+                        self.main_auth, query, num, sort_type, publish_time,
+                        filter_duration, search_range, content_type)
+                    results = self._works(items)
+                elif kind == "user":
+                    items = DouyinAPI.search_some_user(self.main_auth, query, num)
+                    results = self._users(items)
+                elif kind == "live":
+                    items = DouyinAPI.search_some_live(self.main_auth, query, num)
+                    results = self._lives(items)
+                elif kind == "user_works":
+                    items = DouyinAPI.get_user_all_work_info(self.main_auth, query)
+                    results = self._works(items)
+                else:
+                    raise ValueError("不支持的采集类型：%s" % kind)
+                self._enqueue({"type": "crawl_result", "kind": kind,
+                               "query": query, "count": len(results),
+                               "items": results, "ts": time.time()})
+            except Exception as e:
+                self._enqueue({"type": "crawl_result", "kind": kind,
+                               "query": query, "count": 0, "items": [],
+                               "error": str(e), "ts": time.time()})
+        threading.Thread(target=work, daemon=True).start()
+
+
+    @staticmethod
+    def _works(items):
+        out = []
+        for w in items or []:
+            info = w.get("aweme_info") if isinstance(w, dict) else w
+            if not isinstance(info, dict):
+                continue
+            try:
+                out.append(handle_work_info(info))
+            except Exception:
+                continue
+        return out
+
+    @staticmethod
+    def _users(items):
+        out = []
+        for u in items or []:
+            if not isinstance(u, dict):
+                continue
+            info = u.get("user_info") if isinstance(u.get("user_info"), dict) else u
+            if not isinstance(info, dict):
+                continue
+
+            def g(*keys, default=""):
+                for k in keys:
+                    if info.get(k) not in (None, ""):
+                        return info[k]
+                return default
+            uid = g("uid", "user_id")
+            sec_uid = g("sec_uid")
+            nickname = g("nickname")
+            avatar_thumb = g("avatar_thumb", "avatar_medium", "avatar_168x168",
+                             default=None)
+            avatar = ""
+            if isinstance(avatar_thumb, dict):
+                avatar = (avatar_thumb.get("url_list") or [""])[0] or ""
+            out.append({
+                "uid": str(uid), "sec_uid": str(sec_uid),
+                "nickname": nickname, "signature": g("signature"),
+                "avatar": avatar,
+                "follower_count": g("follower_count", default=0),
+                "aweme_count": g("aweme_count", default=0),
+                "user_url": ("https://www.douyin.com/user/" + str(sec_uid))
+                            if sec_uid else "",
+            })
+        return out
+
+    @staticmethod
+    def _lives(items):
+        out = []
+        for l in items or []:
+            if not isinstance(l, dict):
+                continue
+            room = l.get("room") if isinstance(l.get("room"), dict) else l
+            if not isinstance(room, dict):
+                continue
+
+            def g(*keys, default=""):
+                for k in keys:
+                    if room.get(k) not in (None, ""):
+                        return room[k]
+                return default
+            room_id = g("room_id", "id_str", "id")
+            cover = ""
+            cover_obj = g("cover", default=None)
+            if isinstance(cover_obj, dict):
+                cover = (cover_obj.get("url_list") or [""])[0] or ""
+            stats = room.get("stats") if isinstance(room.get("stats"), dict) else {}
+            out.append({
+                "room_id": str(room_id), "title": g("title"), "cover": cover,
+                "user_count": stats.get("user_count", g("user_count", default=0)),
+                "live_url": ("https://live.douyin.com/" + str(room_id))
+                            if room_id else "",
+            })
+        return out
+
+
 async def ws_handler(hub, ws):
     hub.register(ws)
     try:
@@ -206,6 +430,14 @@ async def ws_handler(hub, ws):
                 hub.stop(msg.get("live_id") or None)
             elif t == "rooms":
                 hub.push_rooms()
+            elif t == "im_start":
+                hub.start_im()
+            elif t == "im_stop":
+                hub.stop_im()
+            elif t == "im_send":
+                hub.im_send(msg.get("to") or "", msg.get("content") or "")
+            elif t == "crawl":
+                hub.crawl(msg)
     finally:
         hub.unregister(ws)
 
@@ -271,12 +503,13 @@ def main():
 
     hub = LiveHub()
     hub.auth = _try_load_auth()
+    hub.main_auth = getattr(common_util, "dy_auth", None) or hub.auth
     hub.auth_ready = hub.auth is not None
     if hub.auth_ready:
-        print("  已加载 .env 登录态 —— 可监听真实直播间")
+        print("  已加载 .env 登录态 —— 可监听直播间 / 私信 / 数据采集")
     else:
         print("  未检测到 DY_COOKIES —— 页面为空态（无数据）。")
-        print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间。")
+        print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间、收发私信、采集数据。")
     print("  按 Ctrl+C 退出")
     print("-" * 56)
 

@@ -55,6 +55,22 @@ def _live_web_rid(value):
 
 
 
+def _ensure_search_ok(json_data, api_name: str) -> None:
+    """搜索类接口的登录态检查：2483 = 请先登录。"""
+    if not isinstance(json_data, dict):
+        return
+    code = json_data.get("status_code")
+    if code in (0, None):
+        return
+    msg = str(json_data.get("status_msg") or "").strip()
+    if code == 2483 or "登录" in msg:
+        raise RuntimeError(
+            f"{api_name} 需要登录态：status_code={code}（{msg}）。"
+            "请更新 .env 里的 DY_COOKIES 后重试。"
+        )
+    raise RuntimeError(f"{api_name} 返回异常：status_code={code}（{msg or '无消息'}）")
+
+
 def check_risk_response(resp):
     """抖音风控拒绝时返回 HTTP 200 + 空 body 或 HTML 挑战页，原因只在响应头里，
     这里翻译成可读异常。直接 `resp.json()` 只会得到毫无信息量的 JSONDecodeError。
@@ -2689,6 +2705,7 @@ class DouyinAPI:
         search_id = resp.headers["X-Tt-Logid"]
         check_risk_response(resp)
         json_data = resp.json()
+        _ensure_search_ok(json_data, "搜索作品")
         return search_id, json_data["guide_search_words"], json_data
 
 

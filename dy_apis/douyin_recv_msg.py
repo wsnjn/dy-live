@@ -20,10 +20,23 @@ class DouyinRecvMsg:
     RECONNECT_BACKOFF_START = 1.0
     RECONNECT_BACKOFF_MAX = 30.0
 
-    def __init__(self, auth: DouyinAuth, auto_reconnect=True):
+    # 抖音 IM message_type 的常见取值
+    MSG_TYPE_NAMES = {
+        7: "text",        # 文本
+        5: "emoji",       # 表情包
+        17: "voice",      # 语音
+        27: "image",      # 图片
+        8: "video",       # 分享视频
+        50001: "read",    # 已读回执
+    }
+
+    def __init__(self, auth: DouyinAuth, auto_reconnect=True,
+                 on_message=None, on_status=None):
         self.auto_reconnect = auto_reconnect
         self.auth = auth
         self.ws = None
+        self.on_message_callback = on_message   # 结构化消息回调
+        self.on_status_callback = on_status     # 连接状态回调
         self._should_reconnect = False   # on_error 打标记，真正重连在 start() 的循环里
         self._stopped = False            # stop() 置位，用来跳出重连循环
         self._opened = False             # 本轮连接是否成功建立过（用来重置退避）
@@ -41,9 +54,70 @@ class DouyinRecvMsg:
          )
         self.url = f"wss://frontier-im.douyin.com/ws/v2?{params.toString()}"
 
+    def _emit_status(self, state, message=""):
+        if self.on_status_callback is not None:
+            try:
+                self.on_status_callback({
+                    "state": state, "message": message, "ts": time.time(),
+                })
+            except Exception:
+                pass
+
+    def _sender_id(self, sender):
+        # MessageBody.sender 在 proto 里声明为 int64，直接返回数字 ID；
+        # 兼容部分后端把它解析成对象的情况。
+        if sender is None:
+            return ""
+        if isinstance(sender, (int, float)):
+            return str(int(sender))
+        uid = getattr(sender, "id", "") or getattr(sender, "uid", "")
+        if uid:
+            return str(uid)
+        return str(sender)
+
+    def _normalize_message(self, response):
+        message = response.body.new_message_notify.message
+        content_raw = getattr(message, "content", "") or ""
+        try:
+            content = json.loads(content_raw) if content_raw else {}
+        except Exception:
+            content = {"raw": content_raw}
+        if not isinstance(content, dict):
+            content = {"raw": content_raw}
+        msg_type = int(getattr(message, "message_type", 0) or 0)
+        data = {
+            "type": "im",
+            "conversation_id": getattr(message, "conversation_id", "") or "",
+            "conversation_short_id": getattr(message, "conversation_short_id", 0) or 0,
+            "server_message_id": getattr(message, "server_message_id", 0) or 0,
+            "index": getattr(message, "index_in_conversation", 0) or 0,
+            "message_type": msg_type,
+            "message_type_name": self.MSG_TYPE_NAMES.get(msg_type, f"type_{msg_type}"),
+            "sender_id": self._sender_id(getattr(message, "sender", "") or ""),
+            "content": content,
+            "text": "",
+            "media_url": "",
+            "item_id": "",
+            "read_index": 0,
+            "ts": time.time(),
+        }
+        if msg_type == 7:
+            data["text"] = content.get("text", "") or ""
+        elif msg_type == 5:
+            data["media_url"] = (content.get("url", {}) or {}).get("url_list", [""])[0] or ""
+        elif msg_type in (17, 27):
+            res = content.get("resource_url", {}) or {}
+            data["media_url"] = (res.get("url_list") or res.get("origin_url_list") or [""])[0] or ""
+        elif msg_type == 8:
+            data["item_id"] = content.get("itemId", "") or ""
+        elif msg_type == 50001:
+            data["read_index"] = content.get("read_index", 0) or 0
+        return data
+
     def on_open(self, ws):
         self._opened = True
         print("WebSocket connection open.")
+        self._emit_status("connected", "私信 WebSocket 已连接")
 
     def on_message(self, ws, message):
         frame = Live_pb2.PushFrame()
@@ -51,31 +125,57 @@ class DouyinRecvMsg:
         if frame.payloadType == 'pb':
             response = Response_pb2.Response()
             response.ParseFromString(frame.payload)
-            sender = response.body.new_message_notify.message.sender
-            content = response.body.new_message_notify.message.content
-            msg_type = response.body.new_message_notify.message.message_type
-            conversation_id = response.body.new_message_notify.message.conversation_id
-            index = response.body.new_message_notify.message.index_in_conversation
-            content = json.loads(content)
-            if msg_type == 7:
-                print(f'【消息编号:{index}】【聊天室ID:{conversation_id}】【来自:{sender}】文本消息:{content["text"]}')
-            elif msg_type == 5:
-                print(f'【消息编号:{index}】【聊天室ID:{conversation_id}】【来自:{sender}】用户表情包消息:{content["url"]["url_list"][0]}')
-            elif msg_type == 17:
-                print(f'【消息编号:{index}】【聊天室ID:{conversation_id}】【来自:{sender}】语音信息:{content["resource_url"]["url_list"][0]}')
-            elif msg_type == 27:
-                print(f'【消息编号:{index}】【聊天室ID:{conversation_id}】【来自:{sender}】图片信息:{content["resource_url"]["origin_url_list"][0]}')
-            elif msg_type == 8:
-                print(f'【消息编号:{index}】【聊天室ID:{conversation_id}】【来自:{sender}】分享视频信息:视频ID{content["itemId"]}')
-            elif msg_type == 50001:
-                print(f'对方已读，消息标号:{content["read_index"]}')
+            try:
+                data = self._normalize_message(response)
+            except Exception as exc:
+                print(f'[私信解析失败] {exc}')
+                return
+            if self.on_message_callback is not None:
+                try:
+                    self.on_message_callback(data)
+                except Exception as exc:
+                    print(f'[私信回调失败] {exc}')
+            else:
+                self._print_message(data)
         elif frame.payloadType == 'text/json':
-            print(json.loads(frame.payload))
+            try:
+                payload = json.loads(frame.payload)
+            except Exception:
+                payload = frame.payload
+            if self.on_message_callback is not None:
+                try:
+                    self.on_message_callback({
+                        "type": "im", "message_type_name": "json",
+                        "content": payload, "ts": time.time(),
+                    })
+                except Exception:
+                    pass
+            else:
+                print(payload)
+
+    def _print_message(self, data):
+        sender = data["sender_id"]
+        idx = data["index"]
+        cid = data["conversation_id"]
+        t = data["message_type"]
+        if t == 7:
+            print(f'【消息编号:{idx}】【聊天室ID:{cid}】【来自:{sender}】文本消息:{data["text"]}')
+        elif t == 5:
+            print(f'【消息编号:{idx}】【聊天室ID:{cid}】【来自:{sender}】用户表情包消息:{data["media_url"]}')
+        elif t == 17:
+            print(f'【消息编号:{idx}】【聊天室ID:{cid}】【来自:{sender}】语音信息:{data["media_url"]}')
+        elif t == 27:
+            print(f'【消息编号:{idx}】【聊天室ID:{cid}】【来自:{sender}】图片信息:{data["media_url"]}')
+        elif t == 8:
+            print(f'【消息编号:{idx}】【聊天室ID:{cid}】【来自:{sender}】分享视频信息:视频ID{data["item_id"]}')
+        elif t == 50001:
+            print(f'对方已读，消息标号:{data["read_index"]}')
 
     def on_error(self, ws, error):
         print("\033[31m### error ###")
         print(error)
         print("### ===error=== ###\033[m")
+        self._emit_status("error", str(error))
         # 原写法是 `A or B and self.auto_reconnect`，按优先级等于 `A or (B and ...)`，
         # 于是 ConnectionRefusedError 会绕过 auto_reconnect 开关无条件重连。
         # 另外用 type()== 判断会漏掉子类，改 isinstance。
@@ -91,6 +191,7 @@ class DouyinRecvMsg:
     def on_close(self, ws, close_status_code, close_msg):
         print("\033[31m### closed ###")
         print(f"status_code: {close_status_code}, msg: {close_msg}")
+        self._emit_status("closed", f"私信 WebSocket 已断开（{close_status_code}）")
         print("### ===closed=== ###\033[m")
 
     def stop(self):
