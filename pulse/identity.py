@@ -22,8 +22,8 @@ from utils.user_util import (  # noqa: E402
 )
 
 # 榜单/主页请求的默认限速：抖音接口对高频请求敏感，这里保守一点。
-DEFAULT_MIN_INTERVAL = 1.2
-DEFAULT_PER_MINUTE = 30
+DEFAULT_MIN_INTERVAL = 0.8
+DEFAULT_PER_MINUTE = 60
 FAIL_RETRY_SECONDS = 1800
 
 is_masked = is_masked_user
@@ -298,7 +298,9 @@ class IdentityResolver:
             return
         key = viewer.get("viewer_key")
         sec = viewer.get("sec_uid")
-        if not key or not sec or viewer.get("masked"):
+        # 关键：匿名房间里平台偶尔会下发 sec_uid（实测 19:05 那一批），
+        # 这种「昵称脱敏但有 sec_uid」的人必须照常解析，否则就永远认不出来。
+        if not key or not sec:
             return
         # 队列太长说明积压了：先清掉旧场次留下的排队，再把自己加进去。
         # 否则新场次的人会排在几百个旧用户后面，界面上永远是"待解析"。

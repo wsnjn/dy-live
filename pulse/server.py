@@ -135,6 +135,10 @@ class LiveHub:
         self.im = None
         self.im_thread = None
         self.im_state = "off"   # off / connecting / connected / error
+        # 身份回填：库里有 sec_uid 但还没解析过的观众，后台慢慢补齐
+        self._backfill_thread = None
+        self._backfill_started = False
+        self._backfill_seen = set()
 
     # ---------------- 基础 ----------------
     def _ensure_auth(self):
@@ -166,6 +170,64 @@ class LiveHub:
 
     def push_auth(self, ok, message=""):
         self._enqueue({"type": "auth", "ok": bool(ok), "message": message, "ts": time.time()})
+
+    # ---------------- 身份回填 ----------------
+    def start_backfill(self):
+        """把库里「有 sec_uid 但没解析过」的观众排进解析队列。
+
+        现状（实测）：库里 7.4k 条有 sec_uid，只有 693 条解析过主页 —— 剩下
+        6.7k 条不是拿不到身份，是排不上解析队列。这里按「消费等级 + 最近出现」
+        优先，让大R 先变成真名。
+        """
+        if self._backfill_started:
+            return
+        self._backfill_started = True
+        self._backfill_thread = threading.Thread(target=self._backfill_loop,
+                                                 daemon=True, name="identity-backfill")
+        self._backfill_thread.start()
+
+    def _pending_identity(self, limit=40):
+        """按重要度挑出「有 sec_uid、没真实名、不是脱敏」的记录。"""
+        rows = []
+        try:
+            with self.store._lock:  # noqa: SLF001 - 同模块内部读
+                cur = self.store._conn.execute(  # noqa: SLF001
+                    """
+                    select viewer_key, sec_uid, nickname, pay_grade_level
+                    from viewers
+                    where sec_uid <> '' and (real_nickname is null or real_nickname = '')
+                      and (masked = 0 or masked is null)
+                    order by pay_grade_level desc, last_seen desc
+                    limit ?
+                    """, (int(limit),))
+                rows = [dict(r) for r in cur.fetchall()]
+        except Exception:  # noqa: BLE001
+            return []
+        return rows
+
+    def _backfill_loop(self):
+        while True:
+            time.sleep(3.0)
+            if not (self.main_auth or self.auth):
+                continue
+            pending = self._pending_identity(40)
+            if not pending:
+                time.sleep(20)
+                continue
+            for row in pending:
+                key = row.get("viewer_key")
+                if not key or key in self._backfill_seen:
+                    continue
+                self._backfill_seen.add(key)
+                self.resolver.consider({
+                    "viewer_key": key,
+                    "sec_uid": row.get("sec_uid"),
+                    "nickname": row.get("nickname") or "",
+                    "masked": False,
+                })
+
+    def push_auth_ok(self):  # 兼容占位（保留旧调用点）
+        pass
 
     def _enqueue(self, payload):
         text = json.dumps(payload, ensure_ascii=False)
@@ -446,7 +508,10 @@ class LiveHub:
             if live is None:
                 return
             if tick:
-                for _ in range(20):
+                # 轮询间隔：匿名房间的 sec_uid 是「间歇下发」的（实测 19:05 有 16 个，
+                # 19:13 只剩 1 个），间隔越短越容易抢到。默认 8 秒，可用环境变量覆盖。
+                gap = int(os.getenv("PULSE_RANK_INTERVAL", "8") or 8)
+                for _ in range(max(3, gap)):
                     if self.lives.get(live_id) is not live:
                         return
                     time.sleep(1)
@@ -977,6 +1042,8 @@ def main():
     if hub.auth_ready:
         print("  已加载 .env 登录态 —— 可监听直播间 / 私信 / 数据采集")
         threading.Thread(target=hub.probe_auth, daemon=True).start()
+        # 身份回填：库里 6.7k 条「有 sec_uid 但没解析过」的观众，后台慢慢补成真名
+        hub.start_backfill()
     else:
         print("  未检测到 DY_COOKIES —— 页面为空态（无数据）。")
         print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间、收发私信、采集数据。")
