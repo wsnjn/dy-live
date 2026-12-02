@@ -1,0 +1,141 @@
+{
+ "data": {
+  "stalls": [
+   {
+    "stall_desc": "",
+    "stall_audience_num": 0,
+    "seats": [],
+    "online": true
+   },
+   {
+    "stall_desc": "",
+    "stall_audience_num": 1,
+    "seats": [
+     {
+      "user_info": {
+       "user_id": "111111",
+       "nick_name": "八***",
+       "Avatar": {
+        "url_list": [
+         "https://p3-webcast.douyinpic.com/img/aweme-avatar/mosaic-legacy_3796_2975850990~tplv-resize:100:100.image",
+         "https://p11-webcast.douyinpic.com/img/aweme-avatar/mosaic-legacy_3796_2975850990~tplv-resize:100:100.image"
+        ],
+        "uri": "aweme-avatar/mosaic-legacy_3796_2975850990",
+        "height": 0,
+        "width": 0,
+        "avg_color": "",
+        "image_type": 0,
+        "open_web_url": "",
+        "is_animated": false,
+        "flex_setting_list": [],
+        "text_setting_list": []
+       },
+       "level": 28,
+       "Badge": {
+        "url_list": [
+         "https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_28.png~tplv-obj.image",
+         "https://p3-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_28.png~tplv-obj.image"
+        ],
+        "uri": "webcast/new_user_grade_level_v1_28.png",
+        "height": 0,
+        "width": 0,
+        "avg_color": "",
+        "image_type": 0,
+        "open_web_url": "",
+        "is_animated": false,
+        "flex_setting_list": [],
+        "text_setting_list": []
+       },
+       "sec_id": "111111",
+       "recent_consume_badge": {
+        "url_list": [
+         "https://p3-webcast.douyinpic.com/img/webcast/league_identity/tier_user_pack_badge_v3.webp~tplv-obj.image",
+         "https://p11-webcast.douyinpic.com/img/webcast/league_identity/tier_user_pack_badge_v3.webp~tplv-obj.image"
+        ],
+        "uri": "webcast/league_identity/tier_user_pack_badge_v3.webp",
+        "height": 0,
+        "width": 0,
+        "avg_color": "",
+        "image_type": 0,
+        "open_web_url": "",
+        "is_animated": false,
+        "flex_setting_list": [],
+        "text_setting_list": []
+       },
+       "webcast_uid": "MS4wLjN9Eag82XAvCn9D6MaazTZAfJ9wt1Bh-lpQAt-Ci_6Sp-5-CAm5DFsrxNKHXPpl2gE",
+       "user_open_id": ""
+      },
+      "score": 0,
+      "rank": 1,
+      "is_hidden": false,
+      "desc": "",
+      "tag_icon_text": "陪伴2天"
+     }
+    ],
+    "online": false
+   }
+  ],
+  "own_seat": {
+   "user_info": {
+    "user_id": "7620251575025402929",
+    "nick_name": "助理-六六",
+    "Avatar": {
+     "url_list": [
+      "https://p3.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_oAI7YaVAuCd55eLpDBEsFUFC6AAE1AfeEcBA0x.jpeg?from=3067671334",
+      "https://p11.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_oAI7YaVAuCd55eLpDBEsFUFC6AAE1AfeEcBA0x.jpeg?from=3067671334",
+      "https://p26.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-i-0813_oAI7YaVAuCd55eLpDBEsFUFC6AAE1AfeEcBA0x.jpeg?from=3067671334"
+     ],
+     "uri": "100x100/aweme-avatar/tos-cn-i-0813_oAI7YaVAuCd55eLpDBEsFUFC6AAE1AfeEcBA0x",
+     "height": 0,
+     "width": 0,
+     "avg_color": "",
+     "image_type": 0,
+     "open_web_url": "",
+     "is_animated": false,
+     "flex_setting_list": [],
+     "text_setting_list": []
+    },
+    "level": 15,
+    "Badge": {
+     "url_list": [
+      "https://p3-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_15.png~tplv-obj.image",
+      "https://p11-webcast.douyinpic.com/img/webcast/new_user_grade_level_v1_15.png~tplv-obj.image"
+     ],
+     "uri": "webcast/new_user_grade_level_v1_15.png",
+     "height": 0,
+     "width": 0,
+     "avg_color": "",
+     "image_type": 0,
+     "open_web_url": "",
+     "is_animated": false,
+     "flex_setting_list": [],
+     "text_setting_list": []
+    },
+    "sec_id": "MS4wLjABAAAAtId3gV94KbHeOHWbTAskbiWUDvCfHO76OiYhbEkQDCVelo6Xjs5cHlJsIHcMzWup",
+    "webcast_uid": "MS4wLjOCvBIXQ0u2E3-pljuwuPA_CRQI6iEUZORGqG5pm5nW9XMfzd0xxLWSZiq2L5W2kKM",
+    "user_open_id": ""
+   },
+   "score": 0,
+   "rank": 54,
+   "is_hidden": false,
+   "desc": "贡献值0，还差1000可达成",
+   "tag_icon_text": ""
+  },
+  "extra": "{\"total_thousand_contribution\":1}",
+  "gift_id": 4353,
+  "seats_type": 2,
+  "total": 0,
+  "audiences": [],
+  "has_room_identity_rank": false,
+  "support_seat_types": [],
+  "own_seat_button_info": {
+   "text": "查看活动",
+   "action": 1,
+   "jump_schema": "sslocal://webcast_redirect?entry=thousands_accompany_checkin_activity&url_query=request_page%3Donline_rank"
+  }
+ },
+ "extra": {
+  "now": 1796204022382
+ },
+ "status_code": 0
+}

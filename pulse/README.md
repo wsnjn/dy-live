@@ -1,16 +1,25 @@
 # Pulse Console
 
-直播数据监听与 AI 陪伴中台 —— Web 控制台（直播监听 + 数据采集 + 私信收发）。
+直播数据监听 + **匿名观众身份识别** + 话术中台（Web 控制台）。
+
+![Pulse Console 数据监听](../docs/pulse-dashboard.png)
+
+点开任意一个观众就是身份卡（真名 / 来场次数 / 消费等级 / 最近发言 / 3 条话术，可一键打开他的抖音主页）：
+
+![身份卡](../docs/pulse-identity-card.png)
 
 ## 快速开始
 
-```bash
-# 方式一：快捷脚本
-启动Pulse控制台.bat
+**桌面快捷方式**：双击桌面上的 **「Pulse 直播控制台」** 即可 —— 服务没在跑时它会最小化启动服务、等端口就绪再打开浏览器；服务已经在跑时只开页面（约 1 秒）。想停服务就关掉那个最小化的「Pulse Server」窗口。
 
-# 方式二：手动
-.venv\Scripts\python -m pulse.server
+```bash
+# 或者手动
+启动Pulse控制台.bat
+.venv\Scripts\python -m pulse.server    # 只想要服务、不打开浏览器
 # 浏览器打开 http://localhost:8765
+
+# 没在播的时候
+# 页面是真空态（不造数据）；点右栏「快捷打开」可以直接打开某个用户主页 / 直播间
 ```
 
 ## 端口
@@ -18,37 +27,90 @@
 | 端口 | 用途 |
 | --- | --- |
 | 8765 | 静态前端页面（`pulse/static`） |
-| 8766 | WebSocket（实时推送直播间事件 + PK + 私信 + start/stop/crawl/im 控制） |
+| 8766 | WebSocket（实时事件 + 观众/身份/话术指令 + 私信 + 采集） |
+
+## 这版新增了什么
+
+核心问题：直播间里认不出刷客是谁。实测结论（详见 `docs/live-identity-findings.md`）：
+
+| 场景 | 实测结果 | 产品动作 |
+| --- | --- | --- |
+| 普通房间 | chat/gift/member/like/follow 事件 **100% 带 uid + sec_uid + 未脱敏昵称** | `sec_uid → 主页接口` 拿真实资料，永久入库 |
+| 神秘人房间 | `uid=111111`、`sec_uid` 空、昵称 `小***`，只剩 `webcast_uid` | 用 `webcast_uid` 建匿名身份证（来场/送礼/发言/话术照常） |
+| 榜单 | 贡献榜 200 条，`pay_grade.level` 最高 58 级，普通房间带 sec_uid | 每 60 秒轮询，抓"从没发过弹幕的大R" |
+
+## 场上人名单的口径
+
+- **本场来过**（默认）：这场直播里出现过的所有人，含已经离开的；按贡献排序，最多列前 300。
+- **当前在线**：来自平台「在线观众」列表（`/webcast/ranklist/audience/`，每 20 秒刷新），
+  和抖音页面上的在线观众完全一致；离开的人会自动掉出，行首有绿点。
+- **1000贡献用户 / 高等级用户**：对应平台在线观众面板的另两个 tab
+  （`/webcast/ranklist/paygrade_seats/` 的 `seats_type=2` / `1`），带人数，分组按等级区间。
+- **贡献列**：优先显示平台贡献榜（`WebcastRoomRankMessage` 字段 3）给的真实贡献值，
+  含开始监听之前送的礼物；平台榜单只给前 N 名，不在榜上的人显示 `≈本次监听累计`。
 
 ## 数据流
 
 ```
-dy_live/server.py (DouyinLive, on_live_event / on_pk_event 结构化回调)
-dy_apis/douyin_recv_msg.py (DouyinRecvMsg, on_message/on_status 回调)
+dy_live/server.py（DouyinLive：事件归一化 + 退避重连 + 未解码消息回调）
         │
         ▼
-pulse/server.py (LiveHub：线程安全广播)
-        │  WebSocket {type:"event" | "pk" | "im_msg" | "crawl_result", ...}
+pulse/server.py（LiveHub）
+        ├── pulse/store.py     SQLite：rooms / visits / viewers / events / speech_templates
+        ├── pulse/identity.py  uid/sec_uid/匿名 webcast_uid 三态解析 + 榜单解析 + 限速查主页
+        ├── pulse/rules.py     六类标签（新客/常客/大R/话痨/潜水/黑粉，阈值可配）
+        └── pulse/speech.py    3 条欢迎 / Q人 / 维护话术（带最近话题与礼物）
+        │  WebSocket
         ▼
-pulse/static/app.js (ingest → KPI / 趋势图 / 词云 / TOP10 / 时间线 / 弹幕流 / PK / 私信 / 采集)
+pulse/static/app.js（KPI / 场上人名单 / 身份卡抽屉 / 大R榜 / 弹幕流 / 趋势图）
 ```
 
-事件类型：`chat` / `gift` / `member` / `like` / `follow` / `room` / `pk`。
-控制消息：`start` / `stop` / `rooms` / `im_start` / `im_stop` / `im_send` / `crawl`。
+## WebSocket 指令
+
+| 方向 | 指令 | 说明 |
+| --- | --- | --- |
+| → | `{"type":"start","live_id":"…"}` | 监听直播间（19 位内部 room_id 也直接支持） |
+| → | `{"type":"stop","live_id":"…"}` | 停止 |
+| → | `{"type":"viewers","live_id":"…"}` | 拉场上人名单 |
+| → | `{"type":"viewer_detail","viewer_key":"…"}` | 拉身份卡（含 3 条话术） |
+| → | `{"type":"history","viewer_key":"…","days":30}` | 来场历史 |
+| → | `{"type":"speech","viewer_key":"…"}` | 换一批话术 |
+| → | `{"type":"identity","viewer_key":"…","payload":{…}}` | 手工标注真实身份 |
+| → | `{"type":"resolve","viewer_key":"…"}` | 主动查一次主页 |
+| → | `{"type":"export"}` | 导出身份表 CSV 到 `datas/identity_export.csv` |
+| ← | `event` / `viewers` / `viewer_detail` / `identity_found` / `rank` / `auth` / `pk` / `status` | 推送 |
+
+## 本地数据
+
+- SQLite：`datas/pulse.db`（`.gitignore` 已忽略 `datas/`）
+- 身份导出：`datas/identity_export.csv`
+- 探针报告：`datas/captures/<时间>/report.json`
+
+## 取证工具
+
+```bash
+# 抓 18 秒事件：方法计数 + uid/sec_uid/脱敏 覆盖率 + 结论
+.venv\Scripts\python tests\live_capture.py --search 游戏 --seconds 18
+
+# 盲解未定义消息（RoomUserSeq / RoomRank / 房间公告…）
+.venv\Scripts\python tests\live_capture.py --search 游戏 --dump-unknown
+
+# 榜单探针：贡献榜 / 千票榜 有没有消费等级、脱敏比例
+.venv\Scripts\python tests\rank_probe.py --search 游戏
+```
 
 ## 功能面板
 
 | 面板 | 说明 |
 | --- | --- |
-| 数据监听 | 直播弹幕 / 礼物 / 进场 / 点赞 / 关注 / 房间热度 + PK 实时比分与事件 |
+| 数据监听 | ① 实时概览 KPI ② 场上人名单（点人开身份卡）③ 身份卡（真名/来场/消费等级/最近发言/3 条话术/标注）④ 大R榜 ⑤ 弹幕流 ⑥ 趋势图 |
 | 数据采集 | 搜索作品 / 用户 / 直播 / 用户全部作品 |
 | 私信 | WebSocket 实时接收 + 主动发送（对方 uid 或主页链接） |
 | 设置 | 协议 / 端口信息 |
 
-## 说明
+## 说明与边界
 
-- 未配置 `.env` 的 `DY_COOKIES` 时，页面为空态；配置后重启即可监听直播间、采集数据、收发私信。
-- 在右栏输入直播间链接/ID 点「一键监听」接入真实直播间。
-- 顶部灵动岛：悬停展开数据波形 / 出现异常变红色警示条 / 点击展开 AI 控制台占位（阶段二、三解锁）。
-- AI 分身、AI 伴侣为后续阶段模块，UI 已预留入口与设计语言。
-
+- 未配置 `.env` 的 `DY_COOKIES` 时页面为空态，顶部会挂红条提示；配置后重启即可。
+- 所有数据只落本机 SQLite，不对外传输。
+- 不做任何账号自动化：不自动关注 / 点赞 / 送礼 / 发私信（私信只有手动点发送）。
+- 神秘人房间的真实身份公开接口拿不到，需要在主播后台确认后点「标注身份」一次性记录；下次他再来会自动匹配。

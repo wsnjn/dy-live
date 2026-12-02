@@ -3,7 +3,10 @@
 
 职责：
     1. 8765 端口：提供静态前端页面（pulse/static）。
-    2. 8766 端口：WebSocket 实时推送直播间结构化事件，并接收 start/stop 控制。
+    2. 8766 端口：WebSocket 实时推送直播间结构化事件，接收控制指令。
+    3. SQLite 持久化（pulse.store）：每场直播的观众、事件、身份、话术。
+    4. 身份解析（pulse.identity）：sec_uid → 主页资料；榜单 → 消费等级。
+    5. 榜单轮询：每 60 秒拉贡献榜 / 千票榜，抓"从没发过弹幕的大R"。
 
 启动：
     .venv\\Scripts\\python -m pulse.server
@@ -31,7 +34,10 @@ from dy_live.server import DouyinLive  # noqa: E402
 import utils.common_util as common_util  # noqa: E402
 from dy_apis.douyin_api import DouyinAPI  # noqa: E402
 from dy_apis.douyin_recv_msg import DouyinRecvMsg  # noqa: E402
+from pulse import identity, rules, speech  # noqa: E402
+from pulse.store import Store  # noqa: E402
 from utils.data_util import handle_work_info  # noqa: E402
+from utils.user_util import short_key  # noqa: E402
 
 
 # 认证：只在 .env 存在 DY_COOKIES 时才构建 Auth，避免触发扫码登录流程卡住启动。
@@ -47,52 +53,88 @@ def _try_load_auth():
         return None
 
 
-class StoppableLive(DouyinLive):
-    """带停止标志的直播监听器，避免 on_close 无限重连。"""
+def _looks_like_room_id(value):
+    """内部 room_id 是 19 位数字（7714628600323541760）；web_rid 是 11 位左右。"""
+    value = str(value or "").strip()
+    return value.isdigit() and len(value) >= 17
 
-    def __init__(self, live_id, auth_, on_live_event=None, on_pk_event=None):
-        super().__init__(live_id, auth_, on_pk_event=on_pk_event,
-                         on_live_event=on_live_event)
-        self._stopping = False
 
-    def on_close(self, ws, close_status_code, close_msg):
-        if self._stopping:
-            return
-        try:
-            super().on_close(ws, close_status_code, close_msg)
-        except Exception:
-            pass
-
-    def stop(self):
-        self._stopping = True
-        ws = getattr(self, "ws", None)
-        if ws is not None:
-            try:
-                ws.close()
-            except Exception:
-                pass
+def _viewer_public(row, online=False, online_rank=0):
+    """把库里的一行观众记录压成前端够用的形状。"""
+    name = row.get("real_nickname") or row.get("nickname") or "匿名"
+    return {
+        "viewer_key": row.get("viewer_key"),
+        "short_id": short_key(row.get("viewer_key"), 8),
+        "name": name,
+        "online": bool(online),
+        "online_rank": int(online_rank or 0),
+        "nickname": row.get("nickname") or "",
+        "real_nickname": row.get("real_nickname") or "",
+        "masked": bool(row.get("masked")),
+        "identity_status": row.get("identity_status") or ("known" if row.get("real_nickname") else ""),
+        "identity_source": row.get("identity_source") or "",
+        "uid": row.get("uid") or "",
+        "sec_uid": row.get("sec_uid") or "",
+        "webcast_uid": row.get("webcast_uid") or "",
+        "visits_30d": int(row.get("visits_30d") or 0),
+        "diamond": int(row.get("diamond") or 0),
+        # 平台贡献值：1 是"名次占位/隐私房间"的无意义值，只认 >1 的真实数据
+        "contrib": int(row.get("rank_score") or 0) if int(row.get("rank_score") or 0) > 1 else 0,
+        "diamond_30d": int(row.get("diamond_30d") or 0),
+        "gift_count": int(row.get("gift_count") or 0),
+        "chat_count": int(row.get("chat_count") or 0),
+        "event_count": int(row.get("event_count") or 0),
+        "like_count": int(row.get("like_count") or 0),
+        "last_text": row.get("last_text") or "",
+        "last_seen": int(row.get("s_last") or row.get("last_seen") or 0),
+        "first_seen": int(row.get("s_first") or row.get("first_seen") or 0),
+        "pay_grade_level": int(row.get("pay_grade_level") or 0),
+        "honor_level": int(row.get("honor_level") or 0),
+        "fan_club_level": int(row.get("fan_club_level") or 0),
+        "follower_count": int(row.get("follower_count") or -1),
+        "rank_no": int(row.get("rank_no") or 0),
+        "rank_score": int(row.get("rank_score") or 0),
+        "tags": [{"key": t["key"], "label": t["label"], "cls": t["cls"]} for t in row.get("tags") or []],
+    }
 
 
 class LiveHub:
     """直播事件中心：把监听线程的结构化事件广播给所有 WebSocket 客户端。"""
 
-    def __init__(self):
+    def __init__(self, store=None):
         self.loop = None
         self.clients = set()
         self.lock = threading.Lock()
-        self.lives = {}       # live_id -> StoppableLive
+        self.lives = {}       # live_id -> DouyinLive
         self.threads = {}     # live_id -> Thread
         self.states = {}      # live_id -> state
         self.msgs = {}        # live_id -> 状态文案
+        self.room_ids = {}    # live_id -> 内部 room_id
+        self.anchors = {}     # live_id -> (anchor_uid, anchor_sec)
+        self.rank_threads = {}
         self.seq = 0
         self.auth = None       # 直播会话（DouyinLive 用）
         self.main_auth = None  # 主站会话（私信 / 数据采集用）
         self.auth_ready = False
+        self.auth_error = ""
+        self.active_live = None
+        self.store = store or Store()
+        self.rules_cfg = rules.load_config()
+        self.viewer_push_ts = {}
+        self.online = {}          # live_id -> {viewer_key: 在线排序}（来自平台在线观众列表）
+        self.audience_tabs = {}   # live_id -> {"contrib1000": {...}, "high_level": {...}}
+        self._last_detail_resolve = 0.0
+        self.started_at = time.time()
+        # 身份解析：用同一个直播 Auth 查主页
+        self.resolver = identity.IdentityResolver(
+            self.store, auth_getter=lambda: self.main_auth or self.auth,
+            on_identity=self.on_identity)
         # 私信（IM）状态
         self.im = None
         self.im_thread = None
         self.im_state = "off"   # off / connecting / connected / error
 
+    # ---------------- 基础 ----------------
     def _ensure_auth(self):
         if self.auth is None:
             self.auth = _try_load_auth()
@@ -100,6 +142,28 @@ class LiveHub:
         if self.main_auth is None:
             self.main_auth = getattr(common_util, "dy_auth", None) or self.auth
         return self.auth_ready
+
+    def probe_auth(self, notify=True):
+        """登录态探活：Cookie 失效时页面顶部要能看到红条。"""
+        if not self._ensure_auth():
+            self.auth_error = "未配置 DY_COOKIES"
+            if notify:
+                self.push_auth(False, "未登录：请在 .env 配置 DY_COOKIES 后重启服务")
+            return False
+        try:
+            uid = DouyinAPI.get_my_uid(self.main_auth or self.auth)
+            self.auth_error = ""
+            if notify:
+                self.push_auth(True, f"登录态正常（uid={uid}）")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.auth_error = f"登录态失效：{type(exc).__name__}: {str(exc)[:120]}"
+            if notify:
+                self.push_auth(False, self.auth_error)
+            return False
+
+    def push_auth(self, ok, message=""):
+        self._enqueue({"type": "auth", "ok": bool(ok), "message": message, "ts": time.time()})
 
     def _enqueue(self, payload):
         text = json.dumps(payload, ensure_ascii=False)
@@ -126,7 +190,8 @@ class LiveHub:
             st = self.states.get(lid, "idle")
             if st == "stopped":
                 continue
-            out.append({"live_id": lid, "state": st, "message": self.msgs.get(lid, "")})
+            out.append({"live_id": lid, "state": st, "message": self.msgs.get(lid, ""),
+                        "room_id": self.room_ids.get(lid, "")})
         return out
 
     def push_rooms(self):
@@ -143,20 +208,6 @@ class LiveHub:
             "message": self.msgs.get(live_id, ""), "ts": time.time(),
         })
 
-    def on_live_event(self, live_id, ev):
-        self.seq += 1
-        self._enqueue({
-            "type": "event", "seq": self.seq, "ts": time.time(),
-            "live_id": live_id, "data": ev,
-        })
-
-    def on_pk_event(self, live_id, ev):
-        self.seq += 1
-        self._enqueue({
-            "type": "pk", "seq": self.seq, "ts": time.time(),
-            "live_id": live_id, "data": ev,
-        })
-
     def register(self, ws):
         with self.lock:
             self.clients.add(ws)
@@ -165,52 +216,416 @@ class LiveHub:
         with self.lock:
             self.clients.discard(ws)
 
-    def start(self, live_id):
+    # ---------------- 直播控制 ----------------
+    def start(self, live_id, room_id=None, keep_others=False):
         live_id = (live_id or "").strip()
+        room_id = (room_id or "").strip()
+        if not live_id and room_id:
+            live_id = room_id
         if not live_id:
             self._enqueue({"type": "error", "message": "直播间 ID 为空"})
             return
+        # 直接贴内部 room_id（19 位数字）也能连：实测 WS 只需要 room_id
+        if not room_id and _looks_like_room_id(live_id):
+            room_id = live_id
         if not self.auth_ready:
             self._ensure_auth()
         if not self.auth_ready:
             self._enqueue({"type": "error", "live_id": live_id,
                            "message": "未登录：请在 .env 配置 DY_COOKIES 后重启服务"})
             return
+        # 控制台是"一次盯一个场子"：开新的就关掉旧的，免得标签页越堆越多。
+        # （想同时盯多个房间再传 keep_others=true）
+        if not keep_others:
+            for lid in list(self.lives):
+                if lid != live_id:
+                    self.stop(lid)
+            # 换场次就把上一场排队的身份查询清掉，别让新观众排在几百人后面
+            self.resolver.clear_queue()
         self.stop(live_id, quiet=True)
+        self.active_live = live_id
         self.states[live_id] = "connecting"
         self.msgs[live_id] = f"正在连接直播间 {live_id} ..."
         self.push_status(live_id, state="connecting", message=self.msgs[live_id])
         self.push_rooms()
 
         def work():
-            live = StoppableLive(live_id, self.auth,
-                                 on_live_event=lambda ev, lid=live_id: self.on_live_event(lid, ev),
-                                 on_pk_event=lambda ev, lid=live_id: self.on_pk_event(lid, ev))
+            live = DouyinLive(
+                live_id=live_id if not room_id else None,
+                auth_=self.auth,
+                room_id=room_id or None,
+                on_live_event=lambda ev, lid=live_id: self.on_live_event(lid, ev),
+                on_pk_event=lambda ev, lid=live_id: self.on_pk_event(lid, ev),
+                on_status=lambda st, msg, lid=live_id: self.on_status(lid, st, msg),
+                on_room=lambda info, lid=live_id: self.on_room(lid, info),
+            )
             self.lives[live_id] = live
             try:
-                self.push_status(live_id, state="listening", message=f"正在监听直播间 {live_id}")
                 live.start_ws()
             except Exception as e:
                 self.push_status(live_id, state="error", message=f"直播间连接失败：{e}")
             finally:
-                self.lives.pop(live_id, None)
-                self.push_status(live_id, state="stopped", message=f"监听已结束（直播间 {live_id}）")
+                # 只有"当前这个 live"才算数：重启房间后，旧线程退出时不能把新房间的状态改掉
+                if self.lives.get(live_id) is live:
+                    self.lives.pop(live_id, None)
+                    self.push_status(live_id, state="stopped",
+                                     message=f"监听已结束（直播间 {live_id}）")
 
-        t = threading.Thread(target=work, daemon=True)
+        t = threading.Thread(target=work, daemon=True, name=f"live-{live_id}")
         self.threads[live_id] = t
         t.start()
+
+    def on_status(self, live_id, state, message):
+        if state == "stopped":
+            return      # finally 分支会统一报 stopped
+        self.push_status(live_id, state=state, message=message)
+        if state == "error":
+            self._enqueue({"type": "error", "live_id": live_id, "message": message})
+
+    def on_room(self, live_id, info):
+        """解析出直播间信息：落库 + 启动榜单轮询。"""
+        room_id = str(info.get("room_id") or "").strip()
+        if not room_id:
+            return
+        self.room_ids[live_id] = room_id
+        self.anchors[live_id] = (str(info.get("anchor_id") or ""), str(info.get("sec_uid") or ""))
+        self.store.ensure_room(
+            room_id,
+            title=(info.get("room_title") or "")[:80],
+            anchor_uid=str(info.get("anchor_id") or ""),
+            anchor_sec=str(info.get("sec_uid") or ""),
+        )
+        if live_id not in self.rank_threads or not self.rank_threads[live_id].is_alive():
+            t = threading.Thread(target=self._rank_loop, args=(live_id,), daemon=True,
+                                 name=f"rank-{live_id}")
+            self.rank_threads[live_id] = t
+            t.start()
+        self.push_rooms()
 
     def stop(self, live_id=None, quiet=False):
         if live_id is None:
             for lid in list(self.lives):
                 self.stop(lid, quiet=True)
+            self.active_live = None
+            self.resolver.clear_queue()
+            self.push_rooms()
             return
         live = self.lives.get(live_id)
         if live is not None:
             live.stop()
+        self.rank_threads.pop(live_id, None)
+        if self.active_live == live_id:
+            self.active_live = None
         if not quiet:
             self.push_status(live_id, state="stopped", message="已停止监听")
+        # 停掉的房间不再留在内存里，避免下次连上来又被"复活"成一个标签页
+        self.states.pop(live_id, None)
+        self.msgs.pop(live_id, None)
+        self.room_ids.pop(live_id, None)
+        self.anchors.pop(live_id, None)
+        self.viewer_push_ts.pop(live_id, None)
+        self.online.pop(live_id, None)
+        self.audience_tabs.pop(live_id, None)
+        self.push_rooms()
 
+    # ---------------- 事件 ----------------
+    def on_live_event(self, live_id, ev):
+        self.seq += 1
+        self._enqueue({
+            "type": "event", "seq": self.seq, "ts": time.time(),
+            "live_id": live_id, "data": ev,
+        })
+        room_id = self.room_ids.get(live_id)
+        etype = (ev or {}).get("type") or ""
+        try:
+            if etype == "room":
+                online = ev.get("online")
+                if room_id and online:
+                    self.store.record_room_stat(room_id, online=int(online))
+                return
+            if etype == "room_rank":
+                # 平台贡献榜：这才是"直播间在线观众列表里本来就有"的贡献值，
+                # 包含我们开始监听之前送的礼物，不用自己累加。
+                ts = int(ev.get("ts") or time.time())
+                rows = ev.get("ranks") or []
+                if not room_id or not rows:
+                    return
+                for idx, row in enumerate(rows):
+                    viewer = identity.platform_rank_to_viewer(row)
+                    viewer.update({"first_seen": ts, "last_seen": ts})
+                    self.store.record_rank(room_id, {
+                        **viewer,
+                        "rank_no": int(row.get("rank") or 0),
+                        "rank_score": int(row.get("score") or 0),
+                    })
+                    if idx < 10:
+                        self.resolver.consider(viewer)
+                self.push_viewers(live_id, force=True)
+                return
+            user = ev.get("user") or {}
+            if not room_id or not user:
+                return
+            viewer = identity.normalize_user(user, ts=ev.get("ts"))
+            self.store.record_event(room_id, viewer, ev)
+            # 查主页有限速：优先给"有互动的人"（进场事件量最大，先不排）
+            if etype in ("chat", "gift", "follow"):
+                self.resolver.consider(viewer)
+            now = time.time()
+            if now - self.viewer_push_ts.get(live_id, 0) >= 2.5:
+                self.viewer_push_ts[live_id] = now
+                self.push_viewers(live_id)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[hub] 事件入库失败: {type(exc).__name__}: {exc}")
+
+    def on_pk_event(self, live_id, ev):
+        self.seq += 1
+        self._enqueue({
+            "type": "pk", "seq": self.seq, "ts": time.time(),
+            "live_id": live_id, "data": ev,
+        })
+
+    def on_identity(self, viewer_key, ident):
+        """主页资料拿到了：推给前端，让榜上的名字立刻变成真名。"""
+        self._enqueue({
+            "type": "identity_found", "ts": time.time(),
+            "viewer_key": viewer_key, "short_id": short_key(viewer_key, 8),
+            "real_nickname": ident.get("real_nickname") or "",
+            "follower_count": ident.get("follower_count"),
+            "signature": ident.get("signature") or "",
+        })
+        # 解析是后台连续发生的，全量名单别每次都推：每个房间最多 2.5 秒一次
+        now = time.time()
+        for lid in list(self.room_ids):
+            if now - self.viewer_push_ts.get(lid, 0) < 2.5:
+                continue
+            self.viewer_push_ts[lid] = now
+            self.push_viewers(lid, force=True)
+
+    def push_viewers(self, live_id, force=False):
+        room_id = self.room_ids.get(live_id)
+        if not room_id:
+            return
+        rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
+        summary = self.store.room_summary(room_id) or {}
+        online = self.online.get(live_id) or {}
+        identified = sum(1 for r in rows if r.get("identity_source"))
+        self._enqueue({
+            "type": "viewers",
+            "ts": time.time(),
+            "live_id": live_id,
+            "room_id": room_id,
+            "viewers": [_viewer_public(r, r.get("viewer_key") in online,
+                                       online.get(r.get("viewer_key"), 0)) for r in rows],
+            "tabs": self.audience_tabs.get(live_id) or {},
+            "kpi": {
+                "viewers": self.store.room_viewer_count(room_id),
+                "listed": len(rows),
+                "online": len(online) if online else (summary.get("peak_online") or 0),
+                "online_exact": bool(online),
+                "identified": identified,
+                "masked": sum(1 for r in rows if r.get("masked")),
+                "chat": summary.get("chat_count") or 0,
+                "gift": summary.get("gift_count") or 0,
+                "diamond": summary.get("gift_diamond") or 0,
+            },
+        })
+
+    # ---------------- 榜单轮询 ----------------
+    def _rank_loop(self, live_id):
+        """每 20 秒拉一次"在线观众列表"，每 60 秒拉一次千票榜。
+
+        实测 `/webcast/ranklist/audience/` 就是平台页面上的"在线观众"面板：
+        页面显示 14 人在线时它正好返回 14 条，且昵称/等级/排序完全对得上。
+        所以这份数据用来做"当前在线"，不是贡献值（贡献值看 WS 的 RoomRank）。
+        """
+        tick = 0
+        while True:
+            live = self.lives.get(live_id)
+            if live is None:
+                return
+            if tick:
+                for _ in range(20):
+                    if self.lives.get(live_id) is not live:
+                        return
+                    time.sleep(1)
+            tick += 1
+            room_id = self.room_ids.get(live_id)
+            anchor_uid, anchor_sec = self.anchors.get(live_id, ("", ""))
+            if not room_id:
+                continue
+            web_rid = live_id if not _looks_like_room_id(live_id) else ""
+            try:
+                payload = DouyinAPI.get_live_contribution_rank(
+                    self.auth, room_id, anchor_uid, anchor_sec, web_rid=web_rid)
+                rows = identity.parse_audience_list(payload)
+                # 这份名单就是"现在还在房间里的人"
+                self.online[live_id] = {row["viewer_key"]: row.get("rank_no") or 0 for row in rows}
+                now = int(time.time())
+                for idx, row in enumerate(rows):
+                    row.update({"first_seen": now, "last_seen": now})
+                    self.store.record_viewer({**row, "real_nickname": "", "identity_source": "",
+                                              "follower_count": -1, "signature": "", "note": ""})
+                    # 在线名单里的等级/昵称也写进 viewers（不动贡献值）
+                    if idx < 20:
+                        self.resolver.consider(row)
+                if rows:
+                    self._enqueue({"type": "rank", "live_id": live_id, "ts": time.time(),
+                                   "kind": "audience", "count": len(rows),
+                                   "top": [{"rank_no": r["rank_no"], "nickname": r["nickname"],
+                                            "pay_grade_level": r["pay_grade_level"]}
+                                           for r in rows[:10]]})
+            except Exception as exc:  # noqa: BLE001
+                print(f"[audience] 在线观众列表失败: {type(exc).__name__}: {str(exc)[:100]}")
+            # 平台在线观众面板的另外两个 tab（变化慢，每 3 次循环拉一次）：
+            #   seats_type=2 → 1000贡献用户    seats_type=1 → 高等级用户（按等级区间分组）
+            if tick % 3 == 1:
+                try:
+                    nickname_map = {
+                        r["nickname"]: r["viewer_key"]
+                        for r in self.store.room_viewers(room_id)
+                        if r.get("nickname") and not r["viewer_key"].startswith("n:")
+                    }
+                    seats = identity.parse_paygrade_seats(
+                        DouyinAPI.get_live_thousand_ticket_rank(
+                            self.auth, room_id, web_rid=web_rid, seats_type="2"))
+                    high = identity.parse_paygrade_seats(
+                        DouyinAPI.get_live_thousand_ticket_rank(
+                            self.auth, room_id, web_rid=web_rid, seats_type="1"))
+                    for row in seats["rows"] + high["rows"]:
+                        # 神秘人房间里，平台的"1000贡献用户/高等级用户"只给昵称（J***），
+                        # 没有 uid/webcast_uid，所以按昵称对回事件里那个人，避免同一个人出现两行
+                        if row["viewer_key"].startswith("n:") and row.get("nickname"):
+                            row["viewer_key"] = nickname_map.get(row["nickname"],
+                                                                 row["viewer_key"])
+                        row.update({"first_seen": now, "last_seen": now})
+                        self.store.record_rank(room_id, row)
+                    self.audience_tabs[live_id] = {
+                        "contrib1000": {
+                            "count": len(seats["rows"]),
+                            "keys": [r["viewer_key"] for r in seats["rows"]],
+                        },
+                        "high_level": {
+                            "count": sum(g["count"] for g in high["groups"]),
+                            "groups": high["groups"],
+                            "keys": [r["viewer_key"] for r in high["rows"]],
+                        },
+                    }
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[audience] 贡献/高等级榜失败: {type(exc).__name__}: {str(exc)[:100]}")
+            self.push_viewers(live_id, force=True)
+
+    # ---------------- 查询指令（只回给发起方） ----------------
+    async def send_viewers(self, ws, live_id=None):
+        live_id = live_id or self.active_live
+        room_id = self.room_ids.get(live_id) if live_id else None
+        if not room_id:
+            await self._send(ws, json.dumps({"type": "viewers", "live_id": live_id,
+                                             "viewers": [], "kpi": {}}, ensure_ascii=False))
+            return
+        rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
+        summary = self.store.room_summary(room_id) or {}
+        online = self.online.get(live_id) or {}
+        await self._send(ws, json.dumps({
+            "type": "viewers", "live_id": live_id, "room_id": room_id,
+            "viewers": [_viewer_public(r, r.get("viewer_key") in online,
+                                       online.get(r.get("viewer_key"), 0)) for r in rows],
+            "tabs": self.audience_tabs.get(live_id) or {},
+            "kpi": {
+                "viewers": self.store.room_viewer_count(room_id),
+                "listed": len(rows),
+                "online": len(online) if online else (summary.get("peak_online") or 0),
+                "online_exact": bool(online),
+                "identified": sum(1 for r in rows if r.get("identity_source")),
+                "masked": sum(1 for r in rows if r.get("masked")),
+                "chat": summary.get("chat_count") or 0,
+                "gift": summary.get("gift_count") or 0,
+                "diamond": summary.get("gift_diamond") or 0,
+            },
+            "ts": time.time(),
+        }, ensure_ascii=False))
+
+    async def send_viewer_detail(self, ws, viewer_key, room_id=None):
+        detail = self.store.viewer_detail(viewer_key) or {}
+        if detail:
+            room_id = room_id or self.room_ids.get(self.active_live) or ""
+            detail["room"] = self.store.visit_detail(room_id, viewer_key)
+            detail["room_id"] = room_id
+            tags = rules.tag_row(detail, self.rules_cfg)
+            detail["tags"] = tags
+            detail["main_tag"] = rules.main_tag(tags)
+            detail["visits_30d"] = detail.get("visits_30d") or 0
+            detail["speech"] = speech.recommend(detail, self.store.list_templates(),
+                                                room_title=detail.get("nickname") or "直播")
+            detail["short_id"] = short_key(viewer_key, 8)
+            # 点开身份卡时如果还没有真名，顺手查一次主页（内部有限速，2 秒最多一次）
+            if not detail.get("identity_source") and detail.get("sec_uid"):
+                now = time.time()
+                if now - self._last_detail_resolve > 2.0:
+                    self._last_detail_resolve = now
+                    threading.Thread(target=self.resolver.resolve_now,
+                                     args=(viewer_key,), daemon=True).start()
+        await self._send(ws, json.dumps({"type": "viewer_detail", "viewer_key": viewer_key,
+                                         "detail": detail, "ts": time.time()},
+                                        ensure_ascii=False))
+
+    async def send_history(self, ws, viewer_key, days=30):
+        await self._send(ws, json.dumps({
+            "type": "history", "viewer_key": viewer_key, "days": days,
+            "rows": self.store.viewer_history(viewer_key, days), "ts": time.time(),
+        }, ensure_ascii=False))
+
+    async def send_speech(self, ws, viewer_key):
+        detail = self.store.viewer_detail(viewer_key) or {}
+        tags = rules.tag_row(detail, self.rules_cfg)
+        detail["tags"] = tags
+        result = speech.recommend(detail, self.store.list_templates())
+        await self._send(ws, json.dumps({"type": "speech", "viewer_key": viewer_key,
+                                         "speech": result, "ts": time.time()},
+                                        ensure_ascii=False))
+
+    def annotate(self, viewer_key, payload):
+        """手工标注身份（后台确认后永久记录）。"""
+        payload = payload or {}
+        row = self.store.viewer(viewer_key) or {}
+        profile = None
+        if payload.get("real_nickname") or payload.get("level"):
+            profile = {
+                "nickname": payload.get("real_nickname") or "",
+                "follower_count": int(payload.get("follower_count") or -1),
+                "signature": payload.get("signature") or "",
+                "uid": payload.get("uid") or row.get("uid") or "",
+                "sec_uid": payload.get("sec_uid") or row.get("sec_uid") or "",
+            }
+        self.store.set_identity(
+            viewer_key,
+            real_nickname=(payload.get("real_nickname") or "").strip(),
+            source="manual",
+            uid=(payload.get("uid") or "").strip(),
+            sec_uid=(payload.get("sec_uid") or "").strip(),
+            profile=profile,
+            note=(payload.get("note") or "").strip() or None,
+            pay_grade_level=int(payload.get("pay_grade_level") or 0),
+            honor_level=int(payload.get("honor_level") or 0),
+            fan_club_level=int(payload.get("fan_club_level") or 0),
+        )
+        self.push_viewers(self.active_live, force=True) if self.active_live else None
+        self._enqueue({"type": "identity_saved", "viewer_key": viewer_key,
+                       "ok": True, "ts": time.time()})
+
+    def resolve(self, viewer_key):
+        def work():
+            result = self.resolver.resolve_now(viewer_key)
+            self._enqueue({"type": "resolve_result", "viewer_key": viewer_key,
+                           "result": result, "ts": time.time()})
+            if result.get("ok"):
+                self.push_viewers(self.active_live, force=True) if self.active_live else None
+        threading.Thread(target=work, daemon=True).start()
+
+    def export_identity(self):
+        path = os.path.join(_ROOT, "datas", "identity_export.csv")
+        count = self.store.export_csv(path)
+        self._enqueue({"type": "export_done", "ok": True, "path": path, "count": count,
+                       "ts": time.time()})
 
     # ---------------- 私信（IM） ----------------
     def on_im_message(self, data):
@@ -291,7 +706,6 @@ class LiveHub:
                                "error": str(e), "ts": time.time()})
         threading.Thread(target=work, daemon=True).start()
 
-
     # ---------------- 数据采集 ----------------
     def crawl(self, payload):
         if not self._ensure_auth():
@@ -333,7 +747,6 @@ class LiveHub:
                                "query": query, "count": 0, "items": [],
                                "error": str(e), "ts": time.time()})
         threading.Thread(target=work, daemon=True).start()
-
 
     @staticmethod
     def _works(items):
@@ -417,7 +830,12 @@ async def ws_handler(hub, ws):
     try:
         await ws.send(json.dumps({
             "type": "hello", "rooms": hub.rooms_payload(), "ts": time.time(),
+            "auth": {"ok": hub.auth_ready and not hub.auth_error,
+                     "message": hub.auth_error},
+            "stats": hub.store.stats(),
         }, ensure_ascii=False))
+        if hub.auth_ready and not hub.auth_error:
+            await hub.send_viewers(ws)
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -425,11 +843,58 @@ async def ws_handler(hub, ws):
                 continue
             t = (msg or {}).get("type")
             if t == "start":
-                hub.start(msg.get("live_id") or "")
+                hub.start(msg.get("live_id") or "", msg.get("room_id") or None,
+                          keep_others=bool(msg.get("keep_others")))
             elif t == "stop":
                 hub.stop(msg.get("live_id") or None)
             elif t == "rooms":
                 hub.push_rooms()
+            elif t == "viewers":
+                await hub.send_viewers(ws, msg.get("live_id"))
+            elif t == "viewer_detail":
+                await hub.send_viewer_detail(ws, msg.get("viewer_key") or "", msg.get("room_id"))
+            elif t == "history":
+                await hub.send_history(ws, msg.get("viewer_key") or "", int(msg.get("days") or 30))
+            elif t == "speech":
+                await hub.send_speech(ws, msg.get("viewer_key") or "")
+            elif t == "identity":
+                hub.annotate(msg.get("viewer_key") or "", msg.get("payload") or {})
+            elif t == "resolve":
+                hub.resolve(msg.get("viewer_key") or "")
+            elif t == "export":
+                hub.export_identity()
+            elif t == "stats":
+                await hub._send(ws, json.dumps({"type": "stats", "stats": hub.store.stats(),
+                                                "resolver": hub.resolver.stats_payload(),
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "resolver":
+                await hub._send(ws, json.dumps({"type": "resolver",
+                                                "resolver": hub.resolver.stats_payload(),
+                                                "rooms": hub.rooms_payload(),
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "templates":
+                await hub._send(ws, json.dumps({"type": "templates",
+                                                "templates": hub.store.list_templates(),
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "template_add":
+                hub.store.add_template(msg.get("scene") or "welcome",
+                                       msg.get("template") or "", msg.get("tag") or "")
+                await hub._send(ws, json.dumps({"type": "templates",
+                                                "templates": hub.store.list_templates(),
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "template_update":
+                hub.store.update_template(msg.get("id"), msg.get("template"),
+                                          msg.get("enabled"), msg.get("tag"))
+                await hub._send(ws, json.dumps({"type": "templates",
+                                                "templates": hub.store.list_templates(),
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "rules":
+                await hub._send(ws, json.dumps({"type": "rules", "rules": hub.rules_cfg,
+                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "rules_save":
+                hub.rules_cfg.update(msg.get("rules") or {})
+                rules.save_config(hub.rules_cfg)
+                hub.push_viewers(hub.active_live, force=True) if hub.active_live else None
             elif t == "im_start":
                 hub.start_im()
             elif t == "im_stop":
@@ -447,6 +912,8 @@ _CTYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
     ".json": "application/json; charset=utf-8",
 }
 
@@ -507,9 +974,12 @@ def main():
     hub.auth_ready = hub.auth is not None
     if hub.auth_ready:
         print("  已加载 .env 登录态 —— 可监听直播间 / 私信 / 数据采集")
+        threading.Thread(target=hub.probe_auth, daemon=True).start()
     else:
         print("  未检测到 DY_COOKIES —— 页面为空态（无数据）。")
         print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间、收发私信、采集数据。")
+    stats = hub.store.stats()
+    print(f"  本地库 : {stats['path']}（{stats['rooms']} 场 / {stats['viewers']} 人）")
     print("  按 Ctrl+C 退出")
     print("-" * 56)
 
@@ -517,9 +987,10 @@ def main():
         asyncio.run(_async_main(hub))
     except KeyboardInterrupt:
         pass
+    finally:
+        hub.resolver.stop()
+        hub.store.close()
 
 
 if __name__ == "__main__":
     main()
-
-

@@ -13,7 +13,8 @@ const C = {
 const EVENT_COLOR = { chat: C.primary, gift: C.amber, member: C.muted, like: C.cyan, follow: C.amber, room: C.primary2 };
 
 // 礼物价值（钻石数 diamond_count）由后端从 WebSocket 原始 protobuf 的
-// GiftStruct.diamond_count（字段号 6）提取，不再本地硬编码价格表。
+// GiftStruct.diamond_count（字段号 12，实测：小心心=1 / 你最好看=2 / 星光闪耀=9）提取，
+// 不再本地硬编码价格表。
 
 function hexToRgba(hex, a) {
   const h = hex.replace("#", "");
@@ -31,6 +32,7 @@ function fmtDur(sec) { const p = n => String(n).padStart(2, "0"); return p(Math.
 // ---------------- 状态（多直播间） ----------------
 const State = {
   connected: false, activeId: null, rooms: {}, order: [], startTs: Date.now(),
+  viewMode: "all",
 };
 function newRoom(id) {
   return {
@@ -38,6 +40,7 @@ function newRoom(id) {
     counters: { chat: 0, gift: 0, giftValue: 0, like: 0, follow: 0, member: 0 },
     buckets: [], words: {}, viewers: {}, timeline: [], danmaku: [], lastDm: null,
     pkEvents: [], pkLatest: null,
+    serverViewers: [], kpi: {}, rankTop: [],
   };
 }
 function getRoom(id) {
@@ -192,8 +195,10 @@ function ingest(ev, liveId) {
     room.counters.follow++;
     const v = upsertViewer(room, u, 2); v.isFollower = true; v.lastEvent = "⭐ 关注了主播";
   } else if (t === "room") {
-    const m = /(\d+)/.exec(ev.display || "");
-    if (m) { room.online = parseInt(m[1], 10); room.lastOnlineTs = Date.now(); }
+    // 在线人数只认后端从 RoomUserSeqMessage 字段 3 解出来的精确值；
+    // RoomStatsMessage 的展示串（"1.2万"）不可靠，不再拿它当在线数。
+    if (ev.online) { room.online = Number(ev.online) || room.online; room.lastOnlineTs = Date.now(); }
+    if (ev.total_viewer) room.totalViewer = Number(ev.total_viewer) || room.totalViewer;
   }
   pushTimeline(room, ev);
   appendDanmaku(room, ev);
@@ -217,6 +222,7 @@ function pushTimeline(room, ev) {
 }
 function renderTimeline(room) {
   const box = $("timelineList");
+  if (!box) return;               // 时间线卡片在浅色版里被移除，缺元素时不要抛错打断主循环
   if (!room) { box.innerHTML = ""; return; }
   box.innerHTML = room.timeline.map(it =>
     `<div class="tl-item"><span class="tl-dot" style="background:${it.color};box-shadow:0 0 8px ${it.color}"></span>` +
@@ -278,13 +284,14 @@ function appendMini(room, ev) {
 // ---------------- 直播间标签页 ----------------
 function renderTabs() {
   const box = $("roomTabs");
-  if (!State.order.length) { box.innerHTML = ""; return; }
-  box.innerHTML = State.order.map(id => {
+  const ids = State.order.filter(id => id && State.rooms[id]);
+  if (!ids.length) { box.innerHTML = ""; return; }
+  box.innerHTML = ids.map(id => {
     const r = State.rooms[id];
     const st = r.state;
-    return `<div class="room-tab ${id === State.activeId ? "active" : ""} ${st}" data-id="${id}">` +
+    return `<div class="room-tab ${id === State.activeId ? "active" : ""} ${st}" data-id="${esc(id)}">` +
       `<span class="rt-dot"></span><span>直播间 ${esc(id)}</span>` +
-      `<button class="rt-close" data-close="${id}">✕</button></div>`;
+      `<button class="rt-close" data-close="${esc(id)}">✕</button></div>`;
   }).join("");
 }
 
@@ -308,63 +315,454 @@ function animateNumber(el, to, dur) {
 }
 function renderKPI(room) {
   if (!room) return;
-  const viewers = Object.values(room.viewers);
-  const fans = viewers.filter(v => v.isFollower).length;
-  const paid = viewers.filter(v => v.totalRecharge || v.payScore).length;
-  animateNumber($("kpiOnlineVal"), room.online, 400);
-  animateNumber($("kpiFanVal"), fans, 400);
-  animateNumber($("kpiGiftVal"), room.counters.giftValue || 0, 400);
-  animateNumber($("kpiChatVal"), room.counters.chat, 400);
-  animateNumber($("kpiPaidVal"), paid, 400);
-  $("kpiOnlineSub").textContent = room.online ? "● 直播中" : "未取到在线";
-  $("kpiFanSub").textContent = viewers.length ? "占互动 " + Math.round(fans / viewers.length * 100) + "%" : "--";
-  $("kpiGiftSub").textContent = "本场礼物 " + room.counters.gift + " 件 · " + (room.counters.giftValue || 0) + " 钻";
-  $("kpiChatSub").textContent = "本场弹幕 " + room.counters.chat;
-  $("kpiPaidSub").textContent = paid ? "付费 " + paid + " 人" : "暂无付费";
+  const k = room.kpi || {};
+  const online = k.online_exact ? (k.online || 0) : (room.online || k.online || 0);
+  const viewers = k.viewers || 0;
+  const identified = k.identified || 0;
+  animateNumber($("kpiOnlineVal"), online, 400);
+  animateNumber($("kpiViewerVal"), viewers, 400);
+  animateNumber($("kpiGiftVal"), k.diamond || room.counters.giftValue || 0, 400);
+  animateNumber($("kpiChatVal"), k.chat || room.counters.chat, 400);
+  animateNumber($("kpiIdentVal"), identified, 400);
+  animateNumber($("kpiMaskVal"), k.masked || 0, 400);
+  $("kpiOnlineSub").textContent = k.online_exact
+    ? "● 平台在线观众列表（20s 刷新）"
+    : (online ? "● 直播中" : "未取到在线");
+  $("kpiViewerSub").textContent = viewers
+    ? "已入库 " + viewers + " 人" + (k.listed && k.listed < viewers ? " · 列表显示前 " + k.listed : "")
+    : "等待观众事件";
+  $("kpiGiftSub").textContent = "本场礼物 " + (k.gift || room.counters.gift) + " 件";
+  $("kpiChatSub").textContent = "本场弹幕 " + (k.chat || room.counters.chat);
+  $("kpiIdentSub").textContent = viewers
+    ? Math.round(identified / viewers * 100) + "% 认出真名"
+    : "等待解析";
+  $("kpiMaskSub").textContent = (k.masked || 0) ? "匿名身份证 + 后台确认" : "暂无匿名用户";
   $("imsRate").textContent = ratePerMin(room);
-  $("imsOnline").textContent = room.online || "--";
-  $("imsGift").textContent = room.counters.gift;
+  $("imsOnline").textContent = online || "--";
+  $("imsGift").textContent = k.gift || room.counters.gift;
 }
 
-// ---------------- 观众/粉丝明细 ----------------
-function giftSummary(v) {
-  const entries = Object.entries(v.gifts).sort((a, b) => b[1].value - a[1].value);
-  if (!entries.length) return '<span class="cell-dim">—</span>';
-  const parts = entries.slice(0, 3).map(([name, g]) => `${esc(name)}×${g.count}`);
-  const more = entries.length > 3 ? ` +${entries.length - 3}` : "";
-  const title = entries.map(([name, g]) => `${name}×${g.count}(${g.value * g.count}钻)`).join(" · ");
-  return `<span class="gift-summary" title="${esc(title)}">${parts.join(" ") + more}</span>`;
+// ---------------- 场上人名单（以服务端库里的人为准） ----------------
+// 服务端每 2.5 秒推一次 viewers：来场次数、30 天贡献、身份解析结果都在那边算好，
+// 前端只负责筛选和渲染，避免"前端一套口径、库里一套口径"。
+let selectedKey = null;
+let speechScene = "welcome";
+const detailCache = {};
+
+function tagHTML(tags) {
+  if (!tags || !tags.length) return '<span class="cell-dim">—</span>';
+  return '<span class="tag-tags">' +
+    tags.map(t => `<span class="tag ${esc(t.cls || "")}">${esc(t.label || t.key)}</span>`).join("") +
+    "</span>";
+}
+function userBadges(v) {
+  const out = [];
+  if (v.pay_grade_level) out.push(`<span class="badge consume">消费${v.pay_grade_level}</span>`);
+  if (v.honor_level) out.push(`<span class="badge level">荣誉${v.honor_level}</span>`);
+  if (v.fan_club_level) out.push(`<span class="badge fanclub">灯牌${v.fan_club_level}</span>`);
+  if (!out.length && v.follower_count > 0) out.push(`<span class="badge often">粉${v.follower_count}</span>`);
+  return out.length ? `<span class="v-badges">${out.join("")}</span>` : "";
+}
+function identityCell(v) {
+  if (v.identity_status === "known") {
+    return `<span class="id-known" title="${esc(v.real_nickname || "")}">✅ ${esc(v.real_nickname || v.name)}</span>`;
+  }
+  if (v.masked) return '<span class="id-masked">🔒 匿名</span>';
+  if (v.identity_status === "pending") return '<span class="id-pending">待解析</span>';
+  return '<span class="cell-dim">未知</span>';
 }
 function viewerRow(v) {
-  const name = v.mystery ? (v.desensitized || "神秘人") : (v.nickname || "神秘人");
-  const nameCls = v.mystery ? "v-name mystery" : "v-name";
-  const badges = [];
-  if (v.isFollower) badges.push('<span class="badge fan">粉丝</span>');
-  if (v.totalRecharge || v.payScore) badges.push('<span class="badge paid">付费</span>');
-  if (v.watchMonth >= 60) badges.push('<span class="badge often">常看</span>');
-  for (const r of v.roles) badges.push(`<span class="badge ${r.cls}">${esc(r.text)}</span>`);
-  const level = v.level ? `<span class="lv">Lv${v.level}</span>` : '<span class="cell-dim">—</span>';
-  const lampCell = v.fanClub ? `<span class="badge fanclub">灯牌 Lv${v.fanClub}</span>` : '<span class="cell-dim">—</span>';
-  const contrib = v.giftValue ? `<span class="contrib">${v.giftValue.toLocaleString()}</span>` : '<span class="cell-dim">0</span>';
-  const giftCell = giftSummary(v);
-  const chatCell = v.chatCount ? `<span class="act">💬${v.chatCount}</span>` : '<span class="cell-dim">0</span>';
-  const last = `<span class="v-last" title="${esc(v.lastEvent)}">${esc(v.lastEvent)}</span>`;
-  const paidRow = v.giftValue ? " paid-row" : "";
-  return `<div class="viewer-row${paidRow}"><div class="v-user"><span class="avatar">${avatarSVG(v.sec_uid || v.nickname, v.mystery)}</span><span class="${nameCls}">${esc(name)}</span><span class="v-badges">${badges.join("")}</span></div>` +
-    `<span>${level}</span><span>${lampCell}</span><span>${contrib}</span><span>${giftCell}</span>` +
-    `<span>${chatCell}</span>${last}</div>`;
+  const name = v.real_nickname || v.name || "匿名";
+  const visit = `<span class="v-visits">${v.visits_30d > 1 ? "第" + v.visits_30d + "次" : "第1次"}</span>`;
+  // 贡献：优先用平台榜单给的贡献值（含开始监听前送的礼物）；
+  // 平台没给这个人（不在榜上）时，退回"本次监听累计"，并用 ≈ 标出来
+  const contrib = v.contrib || 0;
+  const diamond = contrib > 0
+    ? `<span class="v-num gold" title="平台贡献榜：${contrib}">${contrib.toLocaleString("zh-CN")}</span>`
+    : (v.diamond
+      ? `<span class="v-num" title="本次监听累计礼物 ${v.diamond}（平台没给这个人的贡献值）">≈${v.diamond.toLocaleString("zh-CN")}</span>`
+      : '<span class="cell-dim">0</span>');
+  const chat = v.chat_count ? `<span class="v-num">${v.chat_count}</span>` : '<span class="cell-dim">0</span>';
+  const last = v.last_text
+    ? `<span class="v-last" title="${esc(v.last_text)}">${esc(v.last_text)}</span>`
+    : '<span class="cell-dim">—</span>';
+  const online = !!v.online;
+  const tip = [
+    v.real_nickname ? "真名：" + v.real_nickname : "",
+    v.uid ? "uid：" + v.uid : "",
+    v.webcast_uid ? "webcast_uid：" + v.webcast_uid : "",
+    v.rank_no ? "本场榜单第 " + v.rank_no + " 名" : "",
+    contrib ? "平台贡献：" + contrib : "",
+    v.diamond_30d ? "近30天 " + v.diamond_30d + " 钻" : "",
+    online ? "近 5 分钟在房间里" : "",
+  ].filter(Boolean).join("\n");
+  return `<div class="viewer-row${selectedKey === v.viewer_key ? " selected" : ""}" data-key="${esc(v.viewer_key)}" title="${esc(tip)}">` +
+    `<div class="v-user"><span class="avatar">${avatarSVG(v.viewer_key || name, v.masked && !v.real_nickname)}</span>` +
+    `<div class="v-names"><span class="v-name">${online ? '<i class="online-dot"></i>' : ""}${esc(name)}</span>` +
+    `<span class="v-short" title="${esc(v.uid ? "uid " + v.uid : "")}${esc(v.webcast_uid ? " webcast_uid " + v.webcast_uid : "")}">${esc(v.short_id || "")}${v.rank_no ? " · 榜" + v.rank_no : ""}</span></div>${userBadges(v)}</div>` +
+    `<span>${identityCell(v)}</span><span>${visit}</span><span>${diamond}</span>` +
+    `<span>${chat}</span>${last}<span>${tagHTML(v.tags)}</span></div>`;
 }
-const ONLINE_WINDOW_MS = 10 * 60 * 1000; // 在线判定：10 分钟内有互动
+function filteredViewers(room) {
+  let list = (room && room.serverViewers) || [];
+  if (State.viewMode === "contrib1000" || State.viewMode === "high_level") {
+    // 平台两个 tab 的名单（1000贡献用户 / 高等级用户），按 viewer_key 过滤
+    const tab = (room && room.tabs && room.tabs[State.viewMode]) || {};
+    const keys = new Set(tab.keys || []);
+    list = list.filter(v => keys.has(v.viewer_key));
+  } else if (State.viewMode === "online") {
+    // 平台在线观众列表（每 20 秒刷新）才是"真的还在房间里"；
+    // 还没拉到过这份名单时，退回"最近 5 分钟有动作"的近似。
+    const exact = !!(room && room.kpi && room.kpi.online_exact);
+    if (exact) {
+      list = list.filter(v => v.online);
+    } else {
+      const now = Date.now() / 1000;
+      list = list.filter(v => now - (v.last_seen || 0) <= 300);
+    }
+  }
+  const q = ($("viewerSearch") && $("viewerSearch").value || "").trim().toLowerCase();
+  const f = ($("viewerFilter") && $("viewerFilter").value) || "all";
+  if (q) {
+    list = list.filter(v => [v.name, v.real_nickname, v.nickname, v.short_id, v.uid]
+      .some(x => (x || "").toString().toLowerCase().includes(q)));
+  }
+  if (f === "masked") list = list.filter(v => v.masked);
+  else if (f === "identified") list = list.filter(v => v.identity_status === "known");
+  else if (f !== "all") list = list.filter(v => (v.tags || []).some(t => t.key === f));
+  return list.slice(0, 300);
+}
+function renderViewTabs(room) {
+  const tabs = (room && room.tabs) || {};
+  const c = tabs.contrib1000 || {};
+  const h = tabs.high_level || {};
+  const setLabel = (view, base, count) => {
+    const btn = $("viewToggle").querySelector(`button[data-view="${view}"]`);
+    if (btn) btn.textContent = base + (count === undefined ? "" : " (" + count + ")");
+  };
+  setLabel("contrib1000", "1000贡献用户", c.count);
+  setLabel("high_level", "高等级用户", h.count);
+  const hint = $("viewHint");
+  if (!hint) return;
+  if (State.viewMode === "high_level") {
+    const groups = (h.groups || []).filter(g => g.count)
+      .map(g => (g.desc || "未分组") + " " + g.count + " 人").join(" · ");
+    hint.textContent = groups || "平台这个房间暂时没有高等级用户";
+  } else if (State.viewMode === "contrib1000") {
+    hint.textContent = (c.count || 0) ? "平台「1000贡献用户」共 " + c.count + " 人" : "平台这个房间暂时没有 1000 贡献用户";
+  } else {
+    hint.textContent = "";
+  }
+}
 function renderViewers(room) {
   const box = $("viewerList");
   if (!room) { box.innerHTML = ""; return; }
-  const now = Date.now();
-  const list = Object.values(room.viewers)
-    .filter(v => now - v.lastTs < ONLINE_WINDOW_MS)
-    .sort((a, b) => (b.giftValue - a.giftValue) || (b.score - a.score));
-  if (!list.length) { box.innerHTML = '<div class="queue-placeholder">暂无在线观众 · 等待弹幕 / 礼物 / 进场事件</div>'; return; }
+  renderViewTabs(room);
+  const list = filteredViewers(room);
+  if (!list.length) {
+    box.innerHTML = '<div class="queue-placeholder">暂无观众 · 等弹幕 / 礼物 / 进场事件，或榜单还没刷新</div>';
+    return;
+  }
   box.innerHTML = list.map(viewerRow).join("");
 }
+// ---------------- 大R榜 ----------------
+function renderRank(room) {
+  const card = $("rankCard");
+  if (!card) return;
+  let rows = (room && room.rankTop) || [];
+  if (!rows.length && room) {
+    rows = (room.serverViewers || [])
+      .filter(v => v.rank_no > 0)
+      .sort((a, b) => a.rank_no - b.rank_no)
+      .slice(0, 10)
+      .map(v => ({ rank_no: v.rank_no, nickname: v.real_nickname || v.name, score: v.rank_score, pay_grade_level: v.pay_grade_level }));
+  }
+  card.hidden = !rows.length;
+  if (!rows.length) return;
+  $("rankList").innerHTML = rows.slice(0, 10).map((r, i) =>
+    `<div class="rank-item"><span class="rank-no">${r.rank_no || i + 1}</span>` +
+    `<span class="rank-name">${esc(r.nickname || "匿名")}</span>` +
+    (r.pay_grade_level ? `<span class="tag tag-bigr">消费${r.pay_grade_level}</span>` : "") +
+    `<span class="rank-score">${(r.score || 0).toLocaleString("zh-CN")}</span></div>`).join("");
+}
+
+// ---------------- 身份卡抽屉 ----------------
+function openIdentity(key) {
+  if (!key) return;
+  selectedKey = key;
+  $("identityDrawer").hidden = false;
+  $("identityBackdrop").hidden = false;
+  const cached = detailCache[key];
+  if (cached) renderIdentity(cached);
+  else { $("idName").textContent = "加载中…"; $("idSub").textContent = key; }
+  send({ type: "viewer_detail", viewer_key: key });
+  renderViewers(activeRoom());
+}
+function closeIdentity() {
+  $("identityDrawer").hidden = true;
+  $("identityBackdrop").hidden = true;
+  selectedKey = null;
+  renderViewers(activeRoom());
+}
+function cellHTML(k, v, small) {
+  return `<div class="id-cell"><div class="k">${esc(k)}</div><div class="v${small ? " small" : ""}">${v}</div></div>`;
+}
+function renderIdentity(d) {
+  d = d || {};
+  const name = d.real_nickname || d.nickname || "匿名";
+  const masked = !!d.masked;
+  $("idAvatar").innerHTML = avatarSVG(d.viewer_key || name, masked && !d.real_nickname);
+  $("idName").textContent = name + (d.real_nickname && d.nickname && d.nickname !== d.real_nickname ? "（直播显示：" + d.nickname + "）" : "");
+  $("idSub").textContent = (d.short_id ? "#" + d.short_id : "") +
+    (d.uid ? " · uid " + d.uid : "") + (d.webcast_uid && !d.uid ? " · " + d.webcast_uid.slice(0, 16) + "…" : "");
+  const tags = (d.tags || []).map(t => `<span class="tag ${esc(t.cls || "")}">${esc(t.label || t.key)}</span>`);
+  if (d.identity_source === "profile") tags.push('<span class="tag tag-identified">主页已核对</span>');
+  if (d.identity_source === "manual") tags.push('<span class="tag tag-identified">人工标注</span>');
+  $("idTags").innerHTML = tags.join("");
+  const room = d.room || {};
+  const rankNo = room.rank_no || 0;
+  const platform = (room.rank_score || 0) > 1 ? room.rank_score : 0;
+  $("idGrid").innerHTML = [
+    cellHTML("近 30 天来场", (d.visits_30d || 0) + " 场"),
+    cellHTML("本场榜单", rankNo ? "第 " + rankNo + " 名" : "—", true),
+    cellHTML("本场平台贡献", platform ? platform.toLocaleString("zh-CN") : "—", true),
+    cellHTML("本场已见礼物", (room.diamond || 0).toLocaleString("zh-CN") + " 钻", true),
+    cellHTML("本场弹幕", (room.chat_count || 0) + " 条"),
+    cellHTML("近 30 天贡献", (d.diamond_30d || 0).toLocaleString("zh-CN") + " 钻", true),
+    cellHTML("消费等级", d.pay_grade_level ? "Lv" + d.pay_grade_level : "—", true),
+    cellHTML("荣誉等级", d.honor_level ? "Lv" + d.honor_level : "—", true),
+    cellHTML("粉丝数", d.follower_count >= 0 ? d.follower_count.toLocaleString("zh-CN") : "—", true),
+    cellHTML("最近出现", d.last_seen ? timeStr(d.last_seen * 1000) : "—", true),
+  ].join("");
+  const chats = d.recent_chats || [];
+  $("idChats").innerHTML = chats.length
+    ? chats.map(c => `<div class="id-chat"><span class="t">${timeStr(c.ts * 1000)}</span>${esc(c.content)}</div>`).join("")
+    : '<div class="id-empty">还没说过话（潜水 / 只在榜单上）</div>';
+  const gifts = d.gift_stats || [];
+  $("idGifts").innerHTML = gifts.length
+    ? gifts.map(g => `<span class="id-gift">${esc(g.name)} ×${g.count} · ${g.diamond}钻</span>`).join("")
+    : '<div class="id-empty">没有送礼记录</div>';
+  if (d.speech) renderSpeech(d.speech);
+  const sec = (d.sec_uid || "").trim();
+  const profBtn = $("idOpenProfile");
+  profBtn.disabled = !sec;
+  profBtn.title = sec ? "https://www.douyin.com/user/" + sec
+    : (d.masked ? "匿名用户没有 sec_uid，公开数据打不开主页" : "还没解析出 sec_uid，先点「重新解析」");
+  $("idAnnotate").textContent = masked && !d.real_nickname ? "📝 后台确认后标注" : "📝 修改标注";
+}
+function renderSpeech(speech) {
+  const lines = (speech && speech[speechScene]) || [];
+  if (!lines.length) { $("idSpeechList").innerHTML = '<div class="id-empty">暂无话术</div>'; return; }
+  $("idSpeechList").innerHTML = lines.map(line =>
+    `<div class="id-speech-item"><span class="txt">${esc(line)}</span>` +
+    `<button class="copy" data-copy="${esc(line)}">复制</button></div>`).join("");
+}
+function copyText(text) {
+  const done = () => toast("已复制：" + text.slice(0, 18) + (text.length > 18 ? "…" : ""));
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); done(); } catch (_) { toast("复制失败，请手动选中"); }
+  ta.remove();
+}
+
+// ---------------- 标注身份 ----------------
+function openAnnotate() {
+  const d = detailCache[selectedKey] || {};
+  $("annotKey").textContent = selectedKey ? "#" + (d.short_id || selectedKey.slice(-8)) : "--";
+  $("annotName").value = d.real_nickname || "";
+  $("annotUid").value = d.uid || "";
+  $("annotPay").value = d.pay_grade_level || "";
+  $("annotNote").value = d.note || "";
+  $("annotateModal").hidden = false;
+  setTimeout(() => $("annotName").focus(), 30);
+}
+function closeAnnotate() { $("annotateModal").hidden = true; }
+function saveAnnotate() {
+  if (!selectedKey) return;
+  const name = $("annotName").value.trim();
+  if (!name) { toast("先填真实昵称"); return; }
+  send({
+    type: "identity", viewer_key: selectedKey,
+    payload: {
+      real_nickname: name,
+      uid: $("annotUid").value.trim(),
+      pay_grade_level: parseInt($("annotPay").value, 10) || 0,
+      note: $("annotNote").value.trim(),
+    },
+  });
+  closeAnnotate();
+}
+function renderHistory(rows) {
+  const box = $("idHistoryList");
+  if (!rows || !rows.length) { box.innerHTML = '<div class="id-empty">近 30 天没有其他来场记录</div>'; return; }
+  box.innerHTML = rows.map(r =>
+    `<div class="id-hist-row"><span>${esc((r.title || r.room_id || "").slice(0, 16))}</span>` +
+    `<span>${timeStr(r.last_seen * 1000)} · 💬${r.chat_count || 0} · 💎${r.diamond || 0}</span></div>`).join("");
+}
+function initIdentity() {
+  $("viewerList").addEventListener("click", (e) => {
+    const row = e.target.closest(".viewer-row");
+    if (row && row.dataset.key) openIdentity(row.dataset.key);
+  });
+  $("idClose").addEventListener("click", closeIdentity);
+  $("identityBackdrop").addEventListener("click", closeIdentity);
+  $("viewerSearch").addEventListener("input", () => renderViewers(activeRoom()));
+  $("viewerFilter").addEventListener("change", () => renderViewers(activeRoom()));
+  $("viewToggle").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-view]");
+    if (!btn) return;
+    State.viewMode = btn.dataset.view;
+    $("viewToggle").querySelectorAll("button").forEach(b => b.classList.toggle("on", b === btn));
+    renderViewers(activeRoom());
+  });
+  $("idSpeechTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-scene]");
+    if (!btn) return;
+    speechScene = btn.dataset.scene;
+    $("idSpeechTabs").querySelectorAll("button").forEach(b => b.classList.toggle("on", b === btn));
+    const d = detailCache[selectedKey];
+    if (d && d.speech) renderSpeech(d.speech);
+  });
+  $("idSpeechList").addEventListener("click", (e) => {
+    const btn = e.target.closest(".copy");
+    if (btn) copyText(btn.dataset.copy || "");
+  });
+  $("idSpeechRefresh").addEventListener("click", () => {
+    if (selectedKey) send({ type: "speech", viewer_key: selectedKey });
+  });
+  $("idAnnotate").addEventListener("click", openAnnotate);
+  $("idOpenProfile").addEventListener("click", openSelectedProfile);
+  $("annotCancel").addEventListener("click", closeAnnotate);
+  $("annotSave").addEventListener("click", saveAnnotate);
+  $("idResolve").addEventListener("click", () => {
+    if (!selectedKey) return;
+    toast("正在查主页…");
+    send({ type: "resolve", viewer_key: selectedKey });
+  });
+  $("idHistory").addEventListener("click", () => {
+    if (selectedKey) send({ type: "history", viewer_key: selectedKey });
+  });
+  $("authBarClose").addEventListener("click", () => { $("authBar").hidden = true; });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("annotateModal").hidden) closeAnnotate();
+    else if (!$("identityDrawer").hidden) closeIdentity();
+  });
+}
+function setAuthBar(ok, message) {
+  const bar = $("authBar");
+  if (ok) { bar.hidden = true; return; }
+  $("authBarText").textContent = message || "登录态异常：直播间可能连不上，请更新 .env 里的 DY_COOKIES";
+  bar.hidden = false;
+}
+
+// ---------------- 快捷打开（新窗口） ----------------
+// 只做"打开链接"这一件事，不改任何账号状态。三种目标：
+//   用户主页   https://www.douyin.com/user/<sec_uid>
+//   直播间     https://live.douyin.com/<web_rid 或内部 room_id>
+//   按昵称搜   https://www.douyin.com/search/<昵称>?type=user
+function openExternal(url, label) {
+  if (!url) { toast("没有可打开的链接"); return null; }
+  let win = null;
+  try { win = window.open(url, "_blank", "noopener,noreferrer"); } catch (_) {}
+  if (!win) {
+    toast("浏览器拦了新窗口，允许弹窗后重试");
+    return null;
+  }
+  toast((label || "已打开") + "：" + (url.length > 46 ? url.slice(0, 46) + "…" : url));
+  return win;
+}
+function profileUrlFrom(raw) {
+  raw = (raw || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) {
+    if (/douyin\.com\/user\//.test(raw)) return raw;
+    const live = /live\.douyin\.com\/(\d+)/.exec(raw);
+    if (live) return "https://live.douyin.com/" + live[1];
+    return raw;
+  }
+  if (raw.startsWith("MS4wLj")) return "https://www.douyin.com/user/" + raw;
+  return "";
+}
+function liveUrlFrom(raw) {
+  raw = (raw || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const m = /\d{5,}/.exec(raw);
+  return m ? "https://live.douyin.com/" + m[0] : "";
+}
+function searchUrlFrom(raw) {
+  const kw = (raw || "").trim();
+  return kw ? "https://www.douyin.com/search/" + encodeURIComponent(kw) + "?type=user" : "";
+}
+function quickHint(text) {
+  const el = $("quickHint");
+  if (el) el.textContent = text;
+}
+function quickOpenProfile() {
+  const raw = ($("quickInput").value || "").trim();
+  const url = profileUrlFrom(raw);
+  if (url) { openExternal(url, "已打开主页"); return; }
+  if (/^\d+$/.test(raw)) {
+    quickHint("数字 uid 打不开主页：用身份卡里的「打开主页」，或粘 sec_uid / 主页链接");
+    toast("数字 uid 打不开主页，需要 sec_uid 或主页链接");
+    return;
+  }
+  quickHint("这段既不是链接也不是 sec_uid，试试「按昵称搜用户」");
+  toast("不是主页链接或 sec_uid");
+}
+function quickOpenLive() {
+  const raw = ($("quickInput").value || "").trim();
+  const url = liveUrlFrom(raw);
+  if (url) { openExternal(url, "已打开直播间"); return; }
+  toast("没识别出直播间 ID");
+}
+function quickSearch() {
+  const raw = ($("quickInput").value || "").trim();
+  if (!raw) { toast("先输入昵称"); return; }
+  openExternal(searchUrlFrom(raw), "已按昵称搜索");
+}
+function quickAuto() {
+  const raw = ($("quickInput").value || "").trim();
+  if (!raw) return;
+  if (/^https?:\/\//i.test(raw)) {
+    if (/douyin\.com\/user\//.test(raw)) return openExternal(raw, "已打开主页");
+    if (/live\.douyin\.com\//.test(raw)) return openExternal(raw, "已打开直播间");
+    return openExternal(raw, "已打开链接");
+  }
+  if (raw.startsWith("MS4wLj")) return openExternal(profileUrlFrom(raw), "已打开主页");
+  if (/^\d{5,}$/.test(raw)) {
+    // 9~15 位当直播间号，17 位以上是内部 room_id，也走直播
+    return openExternal("https://live.douyin.com/" + raw, "已打开直播间");
+  }
+  return openExternal(searchUrlFrom(raw), "已按昵称搜索");
+}
+function initQuickOpen() {
+  $("quickProfileBtn").addEventListener("click", quickOpenProfile);
+  $("quickLiveBtn").addEventListener("click", quickOpenLive);
+  $("quickSearchBtn").addEventListener("click", quickSearch);
+  $("quickInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); quickAuto(); }
+  });
+}
+function openSelectedProfile() {
+  const d = (selectedKey && detailCache[selectedKey]) || {};
+  const sec = (d.sec_uid || "").trim();
+  if (!sec) {
+    toast(d.masked
+      ? "匿名用户没有 sec_uid，公开数据里打不开主页（后台确认后可改成真名再按昵称搜）"
+      : "还没解析出 sec_uid，先点「重新解析」");
+    return;
+  }
+  openExternal("https://www.douyin.com/user/" + sec, "已打开主页");
+}
+
 
 // ---------------- 词云 ----------------
 function renderWordCloud(room) {
@@ -486,24 +884,112 @@ function activeStatus() {
   if (!r) return State.connected ? "on" : "off";
   return r.state === "listening" ? "listening" : r.state === "connecting" ? "connecting" : r.state === "error" ? "error" : (State.connected ? "on" : "off");
 }
+function removeRoom(id) {
+  if (!id) return;
+  delete State.rooms[id];
+  State.order = State.order.filter(x => x !== id);
+  if (State.activeId === id) State.activeId = State.order[0] || null;
+  if (!State.activeId && selectedKey) closeIdentity();
+  renderTabs();
+  updateConnUI();
+  refreshActive();
+}
 function handleServerMsg(m) {
   if (m.type === "hello" || m.type === "rooms") {
-    (m.rooms || []).forEach(r => { const room = getRoom(r.live_id); room.state = r.state; room.message = r.message; });
+    const incoming = (m.rooms || []).filter(r => r && r.live_id);
+    incoming.forEach(r => { const room = getRoom(r.live_id); room.state = r.state; room.message = r.message; });
+    // 只在建连时对账：服务端没在监听的老房间，本地不要留僵尸标签页
+    if (m.type === "hello" && State.order.length) {
+      const alive = new Set(incoming.map(r => r.live_id));
+      const stale = State.order.filter(id => id && !alive.has(id));
+      if (stale.length) {
+        stale.forEach(id => { delete State.rooms[id]; });
+        State.order = State.order.filter(id => alive.has(id));
+        if (!alive.has(State.activeId)) State.activeId = State.order[0] || null;
+      }
+    }
     if (!State.activeId && State.order.length) State.activeId = State.order[0];
+    if (m.type === "hello" && m.auth) setAuthBar(m.auth.ok, m.auth.message);
     renderTabs(); updateConnUI();
+    if (m.type === "hello" && State.activeId) send({ type: "viewers", live_id: State.activeId });
   } else if (m.type === "status") {
-    const room = getRoom(m.live_id);
+    const lid = m.live_id;
+    if (!lid) return;
+    if (m.state === "stopped") {
+      // 关掉 / 下播：标签页一起收掉。否则这条 stopped 会被 getRoom() 把房间"复活"，
+      // 表现就是"点了叉号还在，怎么关都关不掉"。
+      removeRoom(lid);
+      return;
+    }
+    if (!State.rooms[lid] && State.activeId !== lid) return;
+    const room = State.rooms[lid] || getRoom(lid);
     room.state = m.state; room.message = m.message;
-    if (!State.activeId) State.activeId = m.live_id;
+    if (!State.activeId) State.activeId = lid;
     renderTabs(); updateConnUI();
     if (m.state === "error") showAlert(m.message);
   } else if (m.type === "error") {
     showAlert(m.message); toast(m.message);
   } else if (m.type === "event") {
+    // 已经关掉的房间：残留事件不能把标签页重新建出来
+    if (!State.rooms[m.live_id]) return;
     if (!State.activeId) State.activeId = m.live_id;
     ingest(m.data, m.live_id);
+  } else if (m.type === "viewers") {
+    // 服务端在没有活动直播间时会推一帧空 viewers（live_id=null），别拿它建出空标签页
+    const lid = m.live_id || State.activeId;
+    if (!lid || !State.rooms[lid]) return;   // 只在"本地还开着的房间"上更新
+    const room = State.rooms[lid];
+    room.serverViewers = m.viewers || [];
+    room.kpi = m.kpi || {};
+    room.tabs = m.tabs || {};
+    if (!State.activeId) State.activeId = lid;
+    renderViewers(room); renderKPI(room); renderRank(room);
+    if (selectedKey) {
+      const hit = room.serverViewers.find(v => v.viewer_key === selectedKey);
+      if (hit) {
+        const d = detailCache[selectedKey] || {};
+        detailCache[selectedKey] = Object.assign({}, d, {
+          name: hit.name, real_nickname: hit.real_nickname, masked: hit.masked,
+          visits_30d: hit.visits_30d, diamond_30d: hit.diamond_30d,
+          pay_grade_level: hit.pay_grade_level, honor_level: hit.honor_level,
+          fan_club_level: hit.fan_club_level, rank_no: hit.rank_no,
+        });
+      }
+    }
+  } else if (m.type === "viewer_detail") {
+    detailCache[m.viewer_key] = m.detail || {};
+    if (selectedKey === m.viewer_key) renderIdentity(m.detail || {});
+  } else if (m.type === "identity_found") {
+    const room = activeRoom();
+    if (room) {
+      const hit = room.serverViewers.find(v => v.viewer_key === m.viewer_key);
+      if (hit) { hit.real_nickname = m.real_nickname; hit.identity_status = "known"; hit.name = m.real_nickname || hit.name; }
+      renderViewers(room);
+    }
+    toast("认出一个人：" + (m.real_nickname || m.viewer_key.slice(-8)));
+    // 正开着这个人的身份卡：自动刷新一次，真名/粉丝数直接补上
+    if (selectedKey === m.viewer_key) send({ type: "viewer_detail", viewer_key: m.viewer_key });
+  } else if (m.type === "auth") {
+    setAuthBar(m.ok, m.message);
+  } else if (m.type === "rank") {
+    const room = State.rooms[m.live_id];
+    if (room && m.kind === "contribution") { room.rankTop = m.top || []; renderRank(room); }
+  } else if (m.type === "resolve_result") {
+    const r = m.result || {};
+    if (r.ok) { toast("解析成功：" + (r.identity.real_nickname || "")); send({ type: "viewer_detail", viewer_key: m.viewer_key }); }
+    else toast("解析失败：" + (r.reason || "未知原因"));
+  } else if (m.type === "identity_saved") {
+    toast("标注已保存");
+    if (m.viewer_key) send({ type: "viewer_detail", viewer_key: m.viewer_key });
+  } else if (m.type === "history") {
+    if (m.viewer_key === selectedKey) renderHistory(m.rows);
+  } else if (m.type === "speech") {
+    const d = detailCache[m.viewer_key];
+    if (d && m.speech) { d.speech = m.speech; if (m.viewer_key === selectedKey) renderSpeech(m.speech); }
+  } else if (m.type === "export_done") {
+    toast(m.ok ? "已导出 " + m.count + " 条到 " + m.path : "导出失败");
   } else if (m.type === "pk") {
-    ingestPk(m.live_id, m.data);
+    if (State.rooms[m.live_id]) ingestPk(m.live_id, m.data);
   } else if (m.type === "crawl_result") {
     renderCrawlResult(m);
   } else if (m.type === "im_msg") {
@@ -544,15 +1030,20 @@ function updateConnUI() {
   $("liveStatusText").textContent = r ? (r.message || statusText(cls)) : (State.connected ? "已连接，等待监听" : "未连接");
   $("infoWs").textContent = WS_URL;
   $("infoProto").textContent = location.protocol === "https:" ? "wss" : "ws";
-  $("infoRooms").textContent = State.order.length;
-  $("sbRooms").textContent = State.order.length;
+  const liveCount = State.order.filter(id => id && State.rooms[id]).length;
+  $("infoRooms").textContent = liveCount;
+  $("sbRooms").textContent = liveCount;
   togglePanels();
 }
 function refreshActive() {
   renderTabs();
   updateConnUI();
   const r = activeRoom();
-  if (r) { renderKPI(r); renderViewers(r); renderDanmaku(r); renderTimeline(r); renderWordCloud(r); drawTrend(r); drawWave(r); renderPk(r); }
+  if (r) {
+    renderKPI(r); renderViewers(r); renderRank(r); renderDanmaku(r);
+    renderTimeline(r); renderWordCloud(r); drawTrend(r); drawWave(r); renderPk(r);
+    send({ type: "viewers", live_id: r.liveId });
+  }
 }
 
 // ---------------- 灵动岛 ----------------
@@ -608,10 +1099,8 @@ function initTabs() {
     if (close) {
       const id = close.dataset.close;
       send({ type: "stop", live_id: id });
-      delete State.rooms[id];
-      State.order = State.order.filter(x => x !== id);
-      if (State.activeId === id) State.activeId = State.order[0] || null;
-      renderTabs(); updateConnUI(); return;
+      removeRoom(id);
+      return;
     }
     if (tab) { State.activeId = tab.dataset.id; refreshActive(); }
   });
@@ -629,8 +1118,13 @@ function initRightPanel() {
     const id = parseLiveId($("liveInput").value);
     if (!id) { toast("请输入直播间链接 / ID"); return; }
     $("liveInput").value = "";
-    State.activeId = id; getRoom(id);
+    // 控制台一次只盯一个房间：本地先把其它标签页收掉，服务端也会停掉它们
+    Object.keys(State.rooms).forEach(rid => { if (rid !== id) delete State.rooms[rid]; });
+    State.order = [id];
+    State.activeId = id;
+    getRoom(id);
     send({ type: "start", live_id: id });
+    closeIdentity();
     refreshActive();
   });
   $("liveStopBtn").addEventListener("click", () => { if (State.activeId) send({ type: "stop", live_id: State.activeId }); });
@@ -946,7 +1440,6 @@ function mainLoop() {
     const rate = (lb.chat || 0) + (lb.gift || 0) + (lb.like || 0) + (lb.member || 0);
     $("sbRate").textContent = rate.toFixed(1);
     State._tn = (State._tn || 0) + 1;
-    renderViewers(r);
     if (State._tn % 4 === 0) renderWordCloud(r);
   }
   $("sbUptime").textContent = fmtDur(Math.floor((Date.now() - State.startTs) / 1000));
@@ -964,6 +1457,8 @@ function init() {
   initToggles();
   initCrawlPanel();
   initImPanel();
+  initIdentity();
+  initQuickOpen();
   $("trendLegend").innerHTML =
     '<span><i style="background:' + C.cyan + '"></i>弹幕</span>' +
     '<span><i style="background:' + C.amber + '"></i>礼物</span>' +

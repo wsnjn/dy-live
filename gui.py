@@ -109,28 +109,10 @@ class QueueStream:
 
 
 class GuiDouyinLive(DouyinLive):
-    """带停止标志的直播监听器，避免 on_close 无限重连。"""
+    """GUI 用的监听器；断线退避重连由 DouyinLive.start_ws 统一处理。"""
 
     def __init__(self, live_id, auth_, on_live_event=None):
         super().__init__(live_id, auth_, on_live_event=on_live_event)
-        self._stopping = False
-
-    def on_close(self, ws, close_status_code, close_msg):
-        if self._stopping:
-            return
-        try:
-            super().on_close(ws, close_status_code, close_msg)
-        except Exception:
-            pass
-
-    def stop(self):
-        self._stopping = True
-        ws = getattr(self, "ws", None)
-        if ws is not None:
-            try:
-                ws.close()
-            except Exception:
-                pass
 
 
 class RoundedButton(tk.Canvas):
@@ -530,8 +512,13 @@ class DouyinGUI:
                 t.insert("end", "\n", "content")
             # 第二行：字段解释式元信息
             meta = []
+            # sec_uid 是能查主页的那个（普通房间才有），webcast_uid 是直播域 id
             if u.get("sec_uid"):
-                meta.append(("SEC_UID", u["sec_uid"]))
+                meta.append(("sec_uid", u["sec_uid"]))
+            if u.get("webcast_uid"):
+                meta.append(("webcast_uid", u["webcast_uid"]))
+            if u.get("masked"):
+                meta.append(("身份", "匿名/神秘人"))
             if u.get("display_id"):
                 meta.append(("抖音号", u["display_id"]))
             if u.get("city"):

@@ -4,13 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pulse Console · 直播数据监听与 AI 陪伴中台</title>
+  <link rel="icon" href="/pulse.ico" sizes="any">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/theme-light.css" />
+  <link rel="stylesheet" href="/identity.css" />
 </head>
 <body>
+  <!-- ============ 登录态提示条（Cookie 失效时红条） ============ -->
+  <div id="authBar" class="auth-bar" hidden>
+    <span class="auth-ico">⚠</span>
+    <span class="auth-text" id="authBarText">登录态异常</span>
+    <button class="chip" id="authBarClose">知道了</button>
+  </div>
   <!-- ============ 背景氛围层 ============ -->
   <div id="bg" aria-hidden="true">
     <canvas id="particles"></canvas>
@@ -86,13 +94,13 @@
             <div class="kpi-value mono" id="kpiOnlineVal">0</div>
             <div class="kpi-sub" id="kpiOnlineSub">--</div>
           </div>
-          <div class="card glass kpi" data-kpi="fan">
-            <div class="kpi-label">粉丝</div>
-            <div class="kpi-value mono" id="kpiFanVal">0</div>
-            <div class="kpi-sub" id="kpiFanSub">--</div>
+          <div class="card glass kpi" data-kpi="viewer">
+            <div class="kpi-label">场上观众</div>
+            <div class="kpi-value mono" id="kpiViewerVal">0</div>
+            <div class="kpi-sub" id="kpiViewerSub">--</div>
           </div>
           <div class="card glass kpi" data-kpi="gift">
-            <div class="kpi-label">礼物</div>
+            <div class="kpi-label">礼物（钻）</div>
             <div class="kpi-value mono" id="kpiGiftVal">0</div>
             <div class="kpi-sub" id="kpiGiftSub">--</div>
           </div>
@@ -101,19 +109,45 @@
             <div class="kpi-value mono" id="kpiChatVal">0</div>
             <div class="kpi-sub" id="kpiChatSub">--</div>
           </div>
-          <div class="card glass kpi" data-kpi="paid">
-            <div class="kpi-label">付费</div>
-            <div class="kpi-value mono" id="kpiPaidVal">0</div>
-            <div class="kpi-sub" id="kpiPaidSub">--</div>
+          <div class="card glass kpi" data-kpi="identified">
+            <div class="kpi-label">已识别</div>
+            <div class="kpi-value mono" id="kpiIdentVal">0</div>
+            <div class="kpi-sub" id="kpiIdentSub">--</div>
+          </div>
+          <div class="card glass kpi" data-kpi="masked">
+            <div class="kpi-label">匿名待认</div>
+            <div class="kpi-value mono" id="kpiMaskVal">0</div>
+            <div class="kpi-sub" id="kpiMaskSub">--</div>
           </div>
         </div>
 
-        <!-- 观众 / 粉丝明细（核心） -->
+        <!-- 场上人名单（核心） -->
         <div class="card glass viewer-card" id="viewerCard" hidden>
-          <div class="card-title">观众 / 粉丝明细 <span class="card-sub">实时画像 · 按重要度排序</span></div>
+          <div class="card-title viewer-headline">
+            <span>场上人名单 <span class="card-sub">点人看身份卡 · 来场次数 / 送礼 / 最近发言 / 标签</span></span><span class="view-hint" id="viewHint"></span>
+            <div class="viewer-tools">
+              <div class="view-toggle" id="viewToggle">
+                <button class="chip on" data-view="all" title="这场直播里出现过的所有人（累计，含已经离开的）">本场来过</button>
+                <button class="chip" data-view="online" title="平台「在线观众」列表里的人（每 20 秒刷新，和抖音页面上的在线观众一致）">当前在线</button>
+                <button class="chip" data-view="contrib1000" title="平台「1000贡献用户」tab：贡献过 1000 以上的人">1000贡献用户</button>
+                <button class="chip" data-view="high_level" title="平台「高等级用户」tab：按用户等级区间分组">高等级用户</button>
+              </div>
+              <input id="viewerSearch" class="glass-input viewer-search" type="text" placeholder="搜名字或 ID">
+              <select id="viewerFilter" class="glass-input viewer-filter" title="按标签筛选">
+                <option value="all">全部</option>
+                <option value="big_r">大R</option>
+                <option value="regular">常客</option>
+                <option value="new">新客</option>
+                <option value="talkative">话痨</option>
+                <option value="lurker">潜水</option>
+                <option value="masked">匿名</option>
+                <option value="identified">已识别</option>
+              </select>
+            </div>
+          </div>
           <div class="viewer-table">
             <div class="viewer-head">
-              <span>用户</span><span>等级</span><span>灯牌</span><span>贡献值</span><span>礼物</span><span>弹幕</span><span>最近动态</span>
+              <span>用户</span><span>身份</span><span>来场</span><span title="优先用平台贡献榜的值；平台没给这个人的，显示 ≈本次监听累计">贡献</span><span>弹幕</span><span>最近发言</span><span>标签</span>
             </div>
             <div class="viewer-list" id="viewerList"></div>
           </div>
@@ -143,6 +177,12 @@
             <div class="card-title">高频词云 <span class="card-sub">词大小 = 频率</span></div>
             <div class="cloud" id="wordcloud"></div>
           </div>
+        </div>
+
+        <!-- 大R榜：贡献榜 / 千票榜（每 60 秒刷新，潜水的大R 只有这里能看到） -->
+        <div class="card glass rank-card" id="rankCard" hidden>
+          <div class="card-title">大R榜 <span class="card-sub">贡献榜 / 千票榜 · 每 60 秒刷新</span></div>
+          <div class="rank-list" id="rankList"></div>
         </div>
 
         <!-- PK 实时事件（新增） -->
@@ -269,6 +309,15 @@
       </div>
       <div class="rp-status"><span class="status-dot sm" id="liveStatusLight"></span><span id="liveStatusText">未连接</span></div>
 
+      <div class="rp-title">快捷打开</div>
+      <input id="quickInput" class="glass-input" type="text" placeholder="主页链接 / sec_uid / 昵称 / 直播间ID">
+      <div class="rp-row">
+        <button class="primary-btn" id="quickProfileBtn">👤 主页</button>
+        <button class="ghost-btn" id="quickLiveBtn">📺 直播</button>
+      </div>
+      <button class="quick-btn" id="quickSearchBtn">🔍 按昵称搜用户</button>
+      <div class="rp-status quick-hint" id="quickHint">回车按内容自动判断（新窗口打开）</div>
+
       <div class="rp-title">快捷操作</div>
       <div class="rp-grid">
         <button class="quick-btn" id="btnClear">🧹 清空数据</button>
@@ -328,6 +377,71 @@
     <button class="ctx-item" id="ctxGlass">🧊 毛玻璃开关</button>
     <button class="ctx-item" id="ctxParticles">✨ 粒子流开关</button>
     <button class="ctx-item" id="ctxLog">📜 打开日志</button>
+  </div>
+
+  <!-- ============ 身份卡（点人出） ============ -->
+  <div id="identityBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="identityDrawer" class="identity-drawer" hidden>
+    <div class="id-head">
+      <div class="id-avatar" id="idAvatar"></div>
+      <div class="id-title">
+        <div class="id-name" id="idName">--</div>
+        <div class="id-sub" id="idSub">--</div>
+      </div>
+      <button class="chip" id="idClose">✕</button>
+    </div>
+    <div class="id-tags" id="idTags"></div>
+    <div class="id-grid" id="idGrid"></div>
+    <div class="id-section">
+      <div class="id-section-title">最近发言</div>
+      <div class="id-chats" id="idChats"></div>
+    </div>
+    <div class="id-section">
+      <div class="id-section-title">礼物</div>
+      <div class="id-gifts" id="idGifts"></div>
+    </div>
+    <div class="id-section">
+      <div class="id-section-title">
+        话术推荐
+        <button class="chip" id="idSpeechRefresh">↻ 换一批</button>
+      </div>
+      <div class="id-tabs" id="idSpeechTabs">
+        <button class="chip on" data-scene="welcome">欢迎</button>
+        <button class="chip" data-scene="qi">Q人</button>
+        <button class="chip" data-scene="maintain">维护</button>
+      </div>
+      <div class="id-speech" id="idSpeechList"></div>
+    </div>
+    <div class="id-actions">
+      <button class="ghost-btn" id="idOpenProfile">🌐 打开主页</button>
+      <button class="primary-btn" id="idAnnotate">📝 标注身份</button>
+      <button class="ghost-btn" id="idResolve">🔎 重新解析</button>
+      <button class="ghost-btn" id="idHistory">🕘 来场历史</button>
+    </div>
+    <div class="id-history" id="idHistoryList"></div>
+  </aside>
+
+  <!-- ============ 标注身份弹窗 ============ -->
+  <div id="annotateModal" class="modal" hidden>
+    <div class="modal-box glass-strong">
+      <div class="modal-title">标注身份 <span class="card-sub" id="annotKey">--</span></div>
+      <label class="modal-field">真实昵称
+        <input id="annotName" class="glass-input" type="text" placeholder="后台看到的真名">
+      </label>
+      <label class="modal-field">数字 uid（可选）
+        <input id="annotUid" class="glass-input" type="text" placeholder="例如 108179111205">
+      </label>
+      <label class="modal-field">消费等级（可选）
+        <input id="annotPay" class="glass-input" type="number" min="0" placeholder="榜单 pay_grade.level">
+      </label>
+      <label class="modal-field">备注
+        <input id="annotNote" class="glass-input" type="text" placeholder="怎么认识的 / 聊过什么">
+      </label>
+      <div class="modal-actions">
+        <button class="primary-btn" id="annotSave">保存</button>
+        <button class="ghost-btn" id="annotCancel">取消</button>
+      </div>
+    </div>
   </div>
 
   <script src="/app.js"></script>
