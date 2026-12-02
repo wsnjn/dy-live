@@ -34,6 +34,11 @@ def _user_info(user):
     return {
         # 真实数据里 sec_uid 在字段 73（proto 中名为 webcast_uid，值为 MS4wLj... 格式），
         # 字段 46 的 sec_uid 在新版 webcast 里已为空，这里优先取 73。
+        # 抖音发布器：sec_uid(46) 在新 webcast 里常为空，webcast_uid(73) 是直播域 id，
+        # 直接拿去 profile 接口查不到 → 这里把数字 uid 和原生 sec_uid 都带出来，供反查用
+        "uid": int(getattr(user, "id", 0) or 0),
+        "id_str": (getattr(user, "id_str", "") or "").strip(),
+        "sec_uid_raw": (getattr(user, "sec_uid", "") or "").strip(),
         "sec_uid": (getattr(user, "webcast_uid", "") or getattr(user, "sec_uid", "") or "").strip(),
         "nickname": (getattr(user, "nickname", "") or "").strip(),
         "display_id": (getattr(user, "display_id", "") or "").strip(),
