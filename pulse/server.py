@@ -519,6 +519,39 @@ class LiveHub:
         })
 
     # ---------------- 榜单轮询 ----------------
+    def _hunt_leak(self, live_id, room_id, web_rid, anchor_uid, anchor_sec):
+        """匿名房间里试几组参数，看平台这次是否放行 sec_uid。
+
+        19:05 实测过同一接口在匿名房间返回 16/16 带 sec_uid，说明"脱敏"不是绝对
+        开关，会随请求参数/时间变化。这里每次轮询换一组参数试，命中就解析。
+        """
+        variants = [
+            ("", "", "30"),
+            ("", "", "1"),
+            (anchor_uid or "", anchor_sec or "", "30"),
+        ]
+        for au, asec, rt in variants:
+            try:
+                payload = DouyinAPI.get_live_contribution_rank(
+                    self.auth, room_id, au, asec, web_rid=web_rid, rank_type=rt)
+                rows = identity.parse_audience_list(payload)
+                hit = [r for r in rows if r.get("sec_uid")]
+                if not hit:
+                    continue
+                now = int(time.time())
+                for row in hit:
+                    row.update({"first_seen": now, "last_seen": now})
+                    self.store.record_viewer({**row, "real_nickname": "", "identity_source": "",
+                                              "follower_count": -1, "signature": "", "note": ""})
+                    self.resolver.consider(row)
+                self._enqueue({"type": "room_notice", "level": "info", "live_id": live_id,
+                               "ts": time.time(),
+                               "message": f"抓到平台放行：本次拿到 {len(hit)} 个 sec_uid，正在查主页"})
+                return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
     def _rank_loop(self, live_id):
         """每 20 秒拉一次"在线观众列表"，每 60 秒拉一次千票榜。
 
@@ -578,6 +611,12 @@ class LiveHub:
                                    "top": [{"rank_no": r["rank_no"], "nickname": r["nickname"],
                                             "pay_grade_level": r["pay_grade_level"]}
                                            for r in rows[:10]]})
+                # 泄露猎手：匿名房间偶尔会下发 sec_uid（实测 19:05 有 16/16），
+                # 换一组参数再拉一次，命中就立刻入队解析。只在"一个 sec_uid 都没有"时跑，
+                # 不增加正常房间的请求量。
+                has_sec = any(r.get("sec_uid") for r in rows)
+                if rows and not has_sec:
+                    self._hunt_leak(live_id, room_id, web_rid, anchor_uid, anchor_sec)
             except Exception as exc:  # noqa: BLE001
                 print(f"[audience] 在线观众列表失败: {type(exc).__name__}: {str(exc)[:100]}")
             # 平台在线观众面板的另外两个 tab（变化慢，每 3 次循环拉一次）：
