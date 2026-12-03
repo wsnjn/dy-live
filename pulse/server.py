@@ -112,6 +112,9 @@ class LiveHub:
         self.states = {}      # live_id -> state
         self.msgs = {}        # live_id -> 状态文案
         self.room_ids = {}    # live_id -> 内部 room_id
+        self.labels = {}      # live_id -> 标签页显示名（主播昵称）
+        self.anchor_info = {}  # live_id -> {name, sec_uid, uid}（给"主播"入口用）
+        self.pending_meta = {}  # live_id -> 搜索接口带的标题/主播信息
         self.anchors = {}     # live_id -> (anchor_uid, anchor_sec)
         self.rank_threads = {}
         self.seq = 0
@@ -131,7 +134,7 @@ class LiveHub:
         # 身份解析：用同一个直播 Auth 查主页
         self.resolver = identity.IdentityResolver(
             self.store, auth_getter=lambda: self.main_auth or self.auth,
-            on_identity=self.on_identity)
+            on_identity=self.on_identity, on_risk=self.push_risk)
         # 私信（IM）状态
         self.im = None
         self.im_thread = None
@@ -172,6 +175,10 @@ class LiveHub:
     def push_auth(self, ok, message=""):
         self._enqueue({"type": "auth", "ok": bool(ok), "message": message, "ts": time.time()})
 
+    def push_risk(self, message):
+        """撞上抖音人机验证：页面顶部直接提示，别让运营白等。"""
+        self._enqueue({"type": "risk", "ok": False, "message": message, "ts": time.time()})
+
     # ---------------- 身份回填 ----------------
     def start_backfill(self):
         """把库里「有 sec_uid 但没解析过」的观众排进解析队列。
@@ -180,6 +187,9 @@ class LiveHub:
         6.7k 条不是拿不到身份，是排不上解析队列。这里按「消费等级 + 最近出现」
         优先，让大R 先变成真名。
         """
+        if os.getenv("PULSE_BACKFILL", "1") == "0":
+            print("  [backfill] 已按 PULSE_BACKFILL=0 关闭（避免主页接口触发人机验证）")
+            return
         if self._backfill_started:
             return
         self._backfill_started = True
@@ -225,7 +235,7 @@ class LiveHub:
                     "sec_uid": row.get("sec_uid"),
                     "nickname": row.get("nickname") or "",
                     "masked": False,
-                })
+                }, priority=3)          # 历史回填，最低优先，闲时才做
 
     def push_auth_ok(self):  # 兼容占位（保留旧调用点）
         pass
@@ -256,7 +266,9 @@ class LiveHub:
             if st == "stopped":
                 continue
             out.append({"live_id": lid, "state": st, "message": self.msgs.get(lid, ""),
-                        "room_id": self.room_ids.get(lid, "")})
+                        "room_id": self.room_ids.get(lid, ""),
+                        "label": self.labels.get(lid, ""),
+                        "anchor": self.anchor_info.get(lid, {})})
         return out
 
     def push_rooms(self):
@@ -282,9 +294,10 @@ class LiveHub:
             self.clients.discard(ws)
 
     # ---------------- 直播控制 ----------------
-    def start(self, live_id, room_id=None, keep_others=False):
+    def start(self, live_id, room_id=None, keep_others=False, meta=None):
         live_id = (live_id or "").strip()
         room_id = (room_id or "").strip()
+        meta = meta or {}
         if not live_id and room_id:
             live_id = room_id
         if not live_id:
@@ -308,6 +321,11 @@ class LiveHub:
             # 换场次就把上一场排队的身份查询清掉，别让新观众排在几百人后面
             self.resolver.clear_queue()
         self.stop(live_id, quiet=True)
+        # 注意：要放在 stop(live_id) 之后 —— stop 会清掉这个房间的 labels/pending_meta
+        if meta:
+            self.pending_meta[live_id] = dict(meta)
+            if meta.get("anchor_name"):
+                self.labels[live_id] = str(meta["anchor_name"])[:24]
         self.active_live = live_id
         self.states[live_id] = "connecting"
         self.msgs[live_id] = f"正在连接直播间 {live_id} ..."
@@ -353,12 +371,26 @@ class LiveHub:
         if not room_id:
             return
         self.room_ids[live_id] = room_id
-        self.anchors[live_id] = (str(info.get("anchor_id") or ""), str(info.get("sec_uid") or ""))
+        meta = self.pending_meta.get(live_id) or {}
+        anchor_uid = str(info.get("anchor_id") or meta.get("anchor_uid") or "")
+        anchor_sec = str(info.get("sec_uid") or meta.get("anchor_sec") or "")
+        title = (info.get("room_title") or meta.get("title") or "")[:80]
+        self.anchors[live_id] = (anchor_uid, anchor_sec)
+        anchor_name = str(info.get("anchor_name") or meta.get("anchor_name") or "")
+        self.anchor_info[live_id] = {
+            "name": anchor_name,
+            "uid": anchor_uid,
+            "sec_uid": anchor_sec,
+            "profile_url": ("https://www.douyin.com/user/" + anchor_sec) if anchor_sec else "",
+        }
+        if anchor_name and not self.labels.get(live_id):
+            self.labels[live_id] = anchor_name[:24]
         self.store.ensure_room(
             room_id,
-            title=(info.get("room_title") or "")[:80],
-            anchor_uid=str(info.get("anchor_id") or ""),
-            anchor_sec=str(info.get("sec_uid") or ""),
+            title=title,
+            anchor_uid=anchor_uid,
+            anchor_sec=anchor_sec,
+            anchor_name=str(meta.get("anchor_name") or ""),
         )
         if live_id not in self.rank_threads or not self.rank_threads[live_id].is_alive():
             t = threading.Thread(target=self._rank_loop, args=(live_id,), daemon=True,
@@ -378,6 +410,9 @@ class LiveHub:
         live = self.lives.get(live_id)
         if live is not None:
             live.stop()
+            # 必须一起摘掉：rank_loop 用它判断"这个房间还活着吗"，
+            # 不摘的话停了还在后台轮询榜单，页面会出现"0 个房间但榜单一直跳"。
+            self.lives.pop(live_id, None)
         self.rank_threads.pop(live_id, None)
         if self.active_live == live_id:
             self.active_live = None
@@ -391,6 +426,9 @@ class LiveHub:
         self.viewer_push_ts.pop(live_id, None)
         self.online.pop(live_id, None)
         self.audience_tabs.pop(live_id, None)
+        self.labels.pop(live_id, None)
+        self.anchor_info.pop(live_id, None)
+        self.pending_meta.pop(live_id, None)
         self.push_rooms()
 
     # ---------------- 事件 ----------------
@@ -424,7 +462,7 @@ class LiveHub:
                         "rank_score": int(row.get("score") or 0),
                     })
                     if idx < 10:
-                        self.resolver.consider(viewer)
+                        self.resolver.consider(viewer, priority=1)   # 当前场次榜单
                 self.push_viewers(live_id, force=True)
                 return
             user = ev.get("user") or {}
@@ -434,7 +472,7 @@ class LiveHub:
             self.store.record_event(room_id, viewer, ev)
             # 查主页有限速：优先给"有互动的人"（进场事件量最大，先不排）
             if etype in ("chat", "gift", "follow"):
-                self.resolver.consider(viewer)
+                self.resolver.consider(viewer, priority=2)   # 当前场次互动用户
             now = time.time()
             if now - self.viewer_push_ts.get(live_id, 0) >= 2.5:
                 self.viewer_push_ts[live_id] = now
@@ -543,7 +581,7 @@ class LiveHub:
                     row.update({"first_seen": now, "last_seen": now})
                     self.store.record_viewer({**row, "real_nickname": "", "identity_source": "",
                                               "follower_count": -1, "signature": "", "note": ""})
-                    self.resolver.consider(row)
+                    self.resolver.consider(row, priority=0)   # 平台放行的 sec_uid，最高优先
                 self._enqueue({"type": "room_notice", "level": "info", "live_id": live_id,
                                "ts": time.time(),
                                "message": f"抓到平台放行：本次拿到 {len(hit)} 个 sec_uid，正在查主页"})
@@ -591,7 +629,7 @@ class LiveHub:
                                               "follower_count": -1, "signature": "", "note": ""})
                     # 在线名单里的等级/昵称也写进 viewers（不动贡献值）
                     if idx < 20:
-                        self.resolver.consider(row)
+                        self.resolver.consider(row, priority=1)   # 当前在线观众
                 # 全房匿名提示：平台不给 sec_uid 时，自动识别注定为 0，
                 # 早点告诉用户「只能靠后台标注」，别等播完才发现。
                 if rows and live_id not in self._anon_warned:
@@ -642,6 +680,8 @@ class LiveHub:
                                                                  row["viewer_key"])
                         row.update({"first_seen": now, "last_seen": now})
                         self.store.record_rank(room_id, row)
+                        # 平台最重要的两拨人：1000贡献用户 / 高等级用户 → 最高优先解析
+                        self.resolver.consider(row, priority=0)
                     self.audience_tabs[live_id] = {
                         "contrib1000": {
                             "count": len(seats["rows"]),
@@ -975,6 +1015,7 @@ async def ws_handler(hub, ws):
             "type": "hello", "rooms": hub.rooms_payload(), "ts": time.time(),
             "auth": {"ok": hub.auth_ready and not hub.auth_error,
                      "message": hub.auth_error},
+            "resolver": hub.resolver.stats_payload(),
             "stats": hub.store.stats(),
         }, ensure_ascii=False))
         if hub.auth_ready and not hub.auth_error:
@@ -987,7 +1028,8 @@ async def ws_handler(hub, ws):
             t = (msg or {}).get("type")
             if t == "start":
                 hub.start(msg.get("live_id") or "", msg.get("room_id") or None,
-                          keep_others=bool(msg.get("keep_others")))
+                          keep_others=bool(msg.get("keep_others")),
+                          meta=msg.get("meta") or None)
             elif t == "stop":
                 hub.stop(msg.get("live_id") or None)
             elif t == "rooms":
