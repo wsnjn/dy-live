@@ -1002,6 +1002,11 @@ function handleServerMsg(m) {
     toast("认出一个人：" + (m.real_nickname || m.viewer_key.slice(-8)));
     // 正开着这个人的身份卡：自动刷新一次，真名/粉丝数直接补上
     if (selectedKey === m.viewer_key) send({ type: "viewer_detail", viewer_key: m.viewer_key });
+  } else if (m.type === "room_notice") {
+    // 平台不下发身份的房间（全房匿名）：直接说清楚，别让用户以为是系统没工作
+    toast(m.message || "该房间不下发身份");
+    const bar = document.getElementById("anonNotice");
+    if (bar) { bar.hidden = false; bar.textContent = "⚠ " + (m.message || ""); }
   } else if (m.type === "auth") {
     setAuthBar(m.ok, m.message);
   } else if (m.type === "rank") {

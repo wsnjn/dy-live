@@ -125,6 +125,7 @@ class LiveHub:
         self.viewer_push_ts = {}
         self.online = {}          # live_id -> {viewer_key: 在线排序}（来自平台在线观众列表）
         self.audience_tabs = {}   # live_id -> {"contrib1000": {...}, "high_level": {...}}
+        self._anon_warned = set()  # live_id 提示过"全房匿名"
         self._last_detail_resolve = 0.0
         self.started_at = time.time()
         # 身份解析：用同一个直播 Auth 查主页
@@ -558,6 +559,19 @@ class LiveHub:
                     # 在线名单里的等级/昵称也写进 viewers（不动贡献值）
                     if idx < 20:
                         self.resolver.consider(row)
+                # 全房匿名提示：平台不给 sec_uid 时，自动识别注定为 0，
+                # 早点告诉用户「只能靠后台标注」，别等播完才发现。
+                if rows and live_id not in self._anon_warned:
+                    masked_n = sum(1 for r in rows if r.get("masked") or not r.get("sec_uid"))
+                    if masked_n >= max(2, int(len(rows) * 0.95)):
+                        self._anon_warned.add(live_id)
+                        self._enqueue({
+                            "type": "room_notice", "level": "warn", "live_id": live_id,
+                            "ts": time.time(),
+                            "message": ("这个房间平台不下发身份（%d/%d 人只有脱敏名、没有 sec_uid）。"
+                                        "自动识别会一直是 0，需要在后台确认后用『标注』补身份。"
+                                        % (masked_n, len(rows))),
+                        })
                 if rows:
                     self._enqueue({"type": "rank", "live_id": live_id, "ts": time.time(),
                                    "kind": "audience", "count": len(rows),
