@@ -63,7 +63,9 @@ class StoreTest(unittest.TestCase):
         normal = identity.normalize_user(NORMAL_USER, ts=now)
         masked = identity.normalize_user(MASKED_USER, ts=now)
         self.assertFalse(normal["masked"])
-        self.assertEqual(normal["viewer_key"], "u:4130238824461027")
+        # 主键优先 webcast_uid（同一个人在普通/匿名房间共用一行）
+        self.assertTrue(normal["viewer_key"].startswith("w:"))
+        self.assertEqual(normal["uid"], "4130238824461027")
         self.assertTrue(masked["masked"])
         self.assertTrue(masked["viewer_key"].startswith("w:"))
         self.assertEqual(masked["uid"], "")

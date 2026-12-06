@@ -227,6 +227,7 @@ class LiveHub:
                               where s.viewer_key = v.viewer_key) as chats
                     from viewers v
                     where v.sec_uid <> ''
+                      and ifnull(v.pay_grade_level, 0) > 0
                       and (v.real_nickname is null or v.real_nickname = '')
                       and (v.masked = 0 or v.masked is null)
                     order by (dia > 0) desc,

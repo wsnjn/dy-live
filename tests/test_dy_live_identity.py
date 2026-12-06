@@ -65,7 +65,8 @@ class UserInfoTest(unittest.TestCase):
         self.assertEqual(info["uid"], 4130238824461027)
         self.assertEqual(info["sec_uid"], "MS4wLjABAAAAnormal")
         self.assertEqual(info["webcast_uid"], "MS4wLjPEExYSSFR1co")
-        self.assertEqual(info["viewer_key"], "u:4130238824461027")
+        # 主键优先用 webcast_uid：同一个人从普通房间到匿名房间不会拆成两行
+        self.assertEqual(info["viewer_key"], "w:MS4wLjPEExYSSFR1co")
         self.assertEqual(info["honor_level"], 30)
         self.assertEqual(info["display_name"], "🌈lkic")
 

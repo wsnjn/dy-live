@@ -330,7 +330,14 @@ class Store:
                 r["viewer_count"] = max(r["viewer_count"], int(viewers))
 
     def record_viewer(self, viewer):
-        """只更新身份登记（榜单/主页查到的资料），不记事件。"""
+        """只更新身份登记（榜单/主页查到的资料），不记事件。
+
+        规则（用户要求）：等级为 0 的用户不解析、不入库。
+        例外：真的送了礼物（diamond>0）说明有消费，仍然保留。
+        """
+        if viewer and viewer.get("viewer_key"):
+            if not int(viewer.get("pay_grade_level") or 0) and not int(viewer.get("diamond") or 0):
+                return
         if viewer and viewer.get("viewer_key"):
             with self._lock:
                 key = viewer["viewer_key"]
