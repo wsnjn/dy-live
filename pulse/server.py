@@ -188,6 +188,37 @@ class LiveHub:
         self._enqueue({"type": "risk", "ok": False, "message": message, "ts": time.time()})
 
     # ---------------- 身份回填 ----------------
+    def start_backend_sync(self, interval=30):
+        """定时把运营后台的实名观众同步进库（小房间/全匿名房的救命通道）。"""
+        if getattr(self, "_bsync_started", False):
+            return
+        self._bsync_started = True
+
+        def loop():
+            from pulse import backend_chat
+            while True:
+                try:
+                    rooms = list(self.room_ids.values())
+                    total = 0
+                    for room_id in rooms:
+                        try:
+                            total += backend_chat.sync_to_store(room_id)
+                        except Exception as exc:  # noqa: BLE001
+                            print("[bsync] 同步失败:", str(exc)[:80])
+                    if total:
+                        print(f"[bsync] 后台实名同步 {total} 人")
+                        try:
+                            for live_id in list(self.lives):
+                                self.push_viewers(live_id, force=True)
+                        except Exception:  # noqa: BLE001
+                            pass
+                except Exception as exc:  # noqa: BLE001
+                    print("[bsync] 循环异常:", str(exc)[:80])
+                time.sleep(interval)
+
+        import threading as _th
+        _th.Thread(target=loop, daemon=True).start()
+
     def start_watcher(self):
         """主播巡检：名单里谁开播就自动开标签监听，下播自动停。"""
         if getattr(self, "_watcher_started", False):
@@ -1570,6 +1601,7 @@ def main():
         # 身份回填：库里 6.7k 条「有 sec_uid 但没解析过」的观众，后台慢慢补成真名
         hub.start_backfill()
         hub.start_watcher()
+        hub.start_backend_sync()
     else:
         print("  未检测到 DY_COOKIES —— 页面为空态（无数据）。")
         print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间、收发私信、采集数据。")
