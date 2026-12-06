@@ -490,6 +490,56 @@ class LiveHub:
             "type": "pk", "seq": self.seq, "ts": time.time(),
             "live_id": live_id, "data": ev,
         })
+        # PK 名单里带真实 uid（实测 17 位数字，不是 111111）：这是匿名房间
+        # 除「在线观众列表」之外的第二个身份来源，直接收进观众档案。
+        try:
+            self._harvest_pk_users(live_id, ev)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _harvest_pk_users(self, live_id, ev):
+        """从 PK 事件（armies/finish）里把 {uid, nickname, score} 收进库。"""
+        if not isinstance(ev, dict):
+            return
+        groups = []
+        for anchor in ev.get("anchors") or []:
+            if isinstance(anchor, dict):
+                groups.append(anchor.get("users") or [])
+        for army in ev.get("unassigned_armies") or []:
+            groups.append(army if isinstance(army, list) else [])
+        rows = [u for g in groups for u in g if isinstance(u, dict)]
+        if not rows:
+            return
+        now = int(time.time())
+        picked = 0
+        for u in rows:
+            uid = str(u.get("uid") or "").strip()
+            nick = str(u.get("nickname") or "").strip()
+            if not uid or uid in ("0", "111111") or not nick:
+                continue
+            try:
+                self.store.record_viewer({
+                    "viewer_key": "u:" + uid,
+                    "uid": uid,
+                    "sec_uid": "",
+                    "webcast_uid": "",
+                    "nickname": nick,
+                    "masked": "*" in nick,
+                    "real_nickname": "",
+                    "identity_source": "pk",
+                    "follower_count": -1,
+                    "signature": "",
+                    "note": "PK 名单（UID 可见）",
+                    "first_seen": now,
+                    "last_seen": now,
+                })
+                picked += 1
+            except Exception:  # noqa: BLE001
+                continue
+        if picked:
+            self._enqueue({"type": "room_notice", "level": "info", "live_id": live_id,
+                           "ts": time.time(),
+                           "message": f"PK 名单带回 {picked} 个真实 UID，已入库"})
 
     def on_identity(self, viewer_key, ident):
         """主页资料拿到了：先把身份同步到同一个人的所有行，再推给前端。"""

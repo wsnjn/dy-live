@@ -289,10 +289,31 @@ function renderTabs() {
   box.innerHTML = ids.map(id => {
     const r = State.rooms[id];
     const st = r.state;
+    const label = r.label ? esc(r.label) : ("直播间 " + esc(id));
     return `<div class="room-tab ${id === State.activeId ? "active" : ""} ${st}" data-id="${esc(id)}">` +
-      `<span class="rt-dot"></span><span>直播间 ${esc(id)}</span>` +
+      `<span class="rt-dot"></span><span>${label}</span>` +
       `<button class="rt-close" data-close="${esc(id)}">✕</button></div>`;
   }).join("");
+  renderAnchorChip();
+}
+
+// 当前主播：昵称 + 主页链接（内部 room_id 启动时用搜索/页面带回来的信息兜底）
+function renderAnchorChip() {
+  const el = $("anchorChip");
+  if (!el) return;
+  const room = State.rooms[State.activeId] || {};
+  const a = room.anchor || {};
+  if (!a.name) {
+    el.hidden = true;
+    el.removeAttribute("href");
+    return;
+  }
+  el.hidden = false;
+  el.href = a.profile_url || (a.sec_uid ? "https://www.douyin.com/user/" + a.sec_uid : "#");
+  el.title = a.profile_url || a.sec_uid ? "打开主播抖音主页" : "没有拿到主播 sec_uid，暂时不能跳转";
+  const uid = a.uid ? `<span class="ac-sub">UID ${esc(a.uid)}</span>` : "";
+  const go = el.href && el.href !== "#" ? `<span class="ac-go">主页 ↗</span>` : `<span class="ac-sub">无 sec_uid</span>`;
+  el.innerHTML = `<span class="ac-ico">🎙</span>主播：<b>${esc(a.name)}</b>${uid}${go}`;
 }
 
 // ---------------- KPI ----------------
@@ -303,7 +324,9 @@ function animateNumber(el, to, dur) {
   el.dataset.v = to;
   const t0 = performance.now();
   function step(t) {
-    const p = Math.min(1, (t - t0) / (dur || 600));
+    // p 必须夹在 [0,1]：headless/虚拟时间下 rAF 的 t 可能小于 t0，
+    // 负的 p 会让 easeOutExpo 指数放大成几百万的负数（截图里那串 -364,619 就是这么来的）
+    const p = Math.max(0, Math.min(1, (t - t0) / (dur || 600)));
     const val = from + (to - from) * easeOutExpo(p);
     el.textContent = Math.round(val).toLocaleString("zh-CN");
     if (p < 1) requestAnimationFrame(step);
@@ -378,7 +401,12 @@ function identityCell(v) {
   if (v.identity_status === "known") {
     return `<span class="id-known" title="${esc(v.real_nickname || "")}">✅ ${esc(v.real_nickname || v.name)}</span>${profileLink(v)}`;
   }
-  if (v.masked) return '<span class="id-masked" title="平台只下发脱敏昵称，没有 sec_uid">🔒 匿名</span>';
+  // 有真实 uid（不是 111111）说明平台没把身份证抹掉，只是还没解析出真名
+  const realUid = v.uid && String(v.uid) !== "111111" && String(v.uid) !== "0";
+  if (realUid) {
+    return `<span class="id-uid" title="拿得到真实 uid（${esc(String(v.uid))}），待解析或等主页接口">🔑 有 UID</span>`;
+  }
+  if (v.masked) return '<span class="id-masked" title="平台只下发脱敏昵称，uid=111111，没有 sec_uid">🔒 真匿名</span>';
   if (v.identity_status === "pending") return '<span class="id-pending">待解析</span>';
   return '<span class="cell-dim">未知</span>';
 }
@@ -923,7 +951,13 @@ function removeRoom(id) {
 function handleServerMsg(m) {
   if (m.type === "hello" || m.type === "rooms") {
     const incoming = (m.rooms || []).filter(r => r && r.live_id);
-    incoming.forEach(r => { const room = getRoom(r.live_id); room.state = r.state; room.message = r.message; });
+    incoming.forEach(r => {
+      const room = getRoom(r.live_id);
+      room.state = r.state;
+      room.message = r.message;
+      if (r.label) room.label = r.label;    // 内部 room_id 启动时用主播名当标签
+      if (r.anchor && r.anchor.name) room.anchor = r.anchor;   // 主播昵称 + 主页链接
+    });
     // 只在建连时对账：服务端没在监听的老房间，本地不要留僵尸标签页
     if (m.type === "hello" && State.order.length) {
       const alive = new Set(incoming.map(r => r.live_id));
@@ -936,6 +970,10 @@ function handleServerMsg(m) {
     }
     if (!State.activeId && State.order.length) State.activeId = State.order[0];
     if (m.type === "hello" && m.auth) setAuthBar(m.auth.ok, m.auth.message);
+    // 连上就知道风控状态：被挡了就直接挂红条，别让运营一直等真名
+    if (m.type === "hello" && m.resolver && m.resolver.blocked_seconds > 0) {
+      setAuthBar(false, m.resolver.blocked_reason);
+    }
     renderTabs(); updateConnUI();
     if (m.type === "hello" && State.activeId) send({ type: "viewers", live_id: State.activeId });
   } else if (m.type === "status") {
@@ -1009,6 +1047,10 @@ function handleServerMsg(m) {
     if (bar) { bar.hidden = false; bar.textContent = "⚠ " + (m.message || ""); }
   } else if (m.type === "auth") {
     setAuthBar(m.ok, m.message);
+  } else if (m.type === "risk") {
+    // 抖音人机验证：查主页被挡，页面直接说清楚，别让运营以为程序坏了
+    setAuthBar(false, m.message || "抖音要求人机验证，身份查询已暂停");
+    toast("抖音要求人机验证，完成验证后可点「重新解析」");
   } else if (m.type === "rank") {
     const room = State.rooms[m.live_id];
     if (room && m.kind === "contribution") { room.rankTop = m.top || []; renderRank(room); }
