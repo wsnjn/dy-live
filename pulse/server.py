@@ -643,7 +643,7 @@ class LiveHub:
             "kpi": {
                 "viewers": self.store.room_viewer_count(room_id),
                 "listed": len(rows),
-                "online": len(online) if online else (summary.get("peak_online") or 0),
+                "online": int((self._page_snap() or {}).get("online") or (len(online) if online else (summary.get("peak_online") or 0))),
                 "online_exact": bool(online),
                 "identified": identified,
                 "masked": sum(1 for r in rows if r.get("masked")),
@@ -655,6 +655,25 @@ class LiveHub:
         })
 
     # ---------------- 榜单轮询 ----------------
+    def _page_snap(self):
+        """页面快照（本场点赞/在线观众/1000贡献用户），60 秒缓存。"""
+        import time as _t
+        now = _t.time()
+        cached = getattr(self, "_snap_cache", None)
+        if cached and now - cached[0] < 60:
+            return cached[1]
+        data = {}
+        try:
+            from pulse import page_snapshot
+            data = page_snapshot.load(max_age=180) or {}
+            if not data and now - getattr(self, "_snap_try", 0) > 60:
+                self._snap_try = now
+                data = page_snapshot.save() or {}
+        except Exception as exc:  # noqa: BLE001
+            print("[snap] 页面快照失败:", exc)
+        self._snap_cache = (now, data)
+        return data
+
     def _count_like(self, live_id, ev):
         """本场点赞：LikeMessage.total 是本场累计，取最大值防回退。"""
         total = int((ev or {}).get("total") or 0)
@@ -877,7 +896,7 @@ class LiveHub:
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,
                 "diamond": summary.get("gift_diamond") or 0,
-                "like_total": int(self.like_totals.get(live_id) or 0),
+                "like_total": int((self._page_snap() or {}).get("like_total") or self.like_totals.get(live_id) or 0),
             },
             "ts": time.time(),
         }, ensure_ascii=False))
