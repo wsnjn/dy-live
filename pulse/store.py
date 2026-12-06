@@ -259,8 +259,13 @@ class Store:
                 print(f"[store] ensure_room 失败: {exc}")
 
     def record_event(self, room_id, viewer, event):
-        """记一条直播事件。viewer 为 identity.normalize_user 的输出，event 是事件字典。"""
+        """记一条直播事件。viewer 为 identity.normalize_user 的输出，event 是事件字典。
+
+        规则：没消费等级、也没送礼的用户不记录（用户明确要求，长期生效）。
+        """
         if not viewer or not viewer.get("viewer_key"):
+            return
+        if not int(viewer.get("pay_grade_level") or 0) and not int((event or {}).get("diamond") or 0):
             return
         ts = int(event.get("ts") or _now())
         kind = (event.get("type") or "unknown").strip()
