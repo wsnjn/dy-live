@@ -1170,6 +1170,9 @@ function handleServerMsg(m) {
     toast(m.ok ? "已导出 " + m.count + " 条到 " + m.path : "导出失败");
   } else if (m.type === "pk") {
     if (State.rooms[m.live_id]) ingestPk(m.live_id, m.data);
+  } else if (m.type === "rooms_history") {
+    roomsHistory = m.rooms || [];
+    renderRoomsHistory();
   } else if (m.type === "pk_identity") {
     if (m.stats) State.stats = m.stats;
     renderPkIdentity(m);
@@ -1264,6 +1267,8 @@ function initIsland() {
 function switchPanel(name) {
   document.querySelectorAll(".panel").forEach(p => p.hidden = (p.id !== "panel-" + name));
   document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.panel === name));
+  // 进「房间记录」页时顺手拉一次最新列表
+  if (name === "history") requestRoomsHistory();
 }
 function initNav() {
   document.querySelectorAll(".nav-item").forEach(btn => {
@@ -1272,6 +1277,58 @@ function initNav() {
       switchPanel(btn.dataset.panel);
     });
   });
+}
+
+// ---------------- 房间记录（监听过的直播间） ----------------
+let roomsHistory = [];
+function renderRoomsHistory() {
+  const box = $("roomsHistoryList");
+  if (!box) return;
+  const q = (($("roomsHistorySearch") || {}).value || "").trim().toLowerCase();
+  let rows = roomsHistory.filter(r => {
+    if (!q) return true;
+    return [r.title, r.anchor_name, r.room_id, r.web_rid]
+      .some(x => (x || "").toString().toLowerCase().includes(q));
+  });
+  if (!rows.length) {
+    box.innerHTML = '<div class="queue-placeholder">没有匹配的房间记录</div>';
+    return;
+  }
+  box.innerHTML = rows.map(r => {
+    const title = r.title || r.anchor_name || ("房间 " + (r.room_id || ""));
+    const anchor = r.anchor_name ? `<span class="rh-anchor">${esc(r.anchor_name)}</span>` : "";
+    const ts = r.last_seen ? timeStr(r.last_seen * 1000) : "";
+    const stats = `${r.event_count || 0} 事件 · ${r.viewer_count || 0} 人`;
+    const canStart = !!(r.live_target);
+    const btn = r.listening
+      ? '<span class="rh-live">● 监听中</span>'
+      : `<button class="rh-btn" data-start="${esc(r.live_target || "")}" ${canStart ? "" : "disabled"}>重新监听</button>`;
+    return `<div class="rh-row">` +
+      `<div class="rh-main"><span class="rh-title">${esc(String(title).slice(0, 28))}</span>${anchor}</div>` +
+      `<div class="rh-meta"><span>${esc(stats)}</span><span class="rh-time">${esc(ts)}</span></div>` +
+      `<div class="rh-act">${btn}</div></div>`;
+  }).join("");
+}
+function requestRoomsHistory() { send({ type: "rooms_history", limit: 80 }); }
+
+function initRoomsHistory() {
+  const list = $("roomsHistoryList");
+  if (list) list.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-start]");
+    if (!btn || btn.disabled) return;
+    const id = btn.dataset.start;
+    if (!id) return;
+    getRoom(id);
+    send({ type: "start", live_id: id, keep_others: true });
+    State.activeId = id;
+    switchPanel("dashboard");
+    refreshActive();
+    toast("重新监听：" + id);
+  });
+  const refresh = $("roomsHistoryRefresh");
+  if (refresh) refresh.addEventListener("click", requestRoomsHistory);
+  const search = $("roomsHistorySearch");
+  if (search) search.addEventListener("input", renderRoomsHistory);
 }
 
 // ---------------- 房间标签页事件 ----------------
@@ -1656,6 +1713,7 @@ function init() {
   initCrawlPanel();
   initImPanel();
   initIdentity();
+  initRoomsHistory();
   initQuickOpen();
   $("trendLegend").innerHTML =
     '<span><i style="background:' + C.cyan + '"></i>弹幕</span>' +

@@ -178,7 +178,7 @@ class Store:
         wanted = {
             "visits": [("rank_no", "INTEGER DEFAULT 0"), ("rank_score", "INTEGER DEFAULT 0")],
             "viewers": [("seen_days", "INTEGER DEFAULT 0")],
-            "rooms": [("viewer_count", "INTEGER DEFAULT 0")],
+            "rooms": [("viewer_count", "INTEGER DEFAULT 0"), ("web_rid", "TEXT DEFAULT ''")],
         }
         for table, columns in wanted.items():
             try:
@@ -216,7 +216,7 @@ class Store:
                 self._conn.close()
 
     # ---------------- 写入（缓冲） ----------------
-    def ensure_room(self, room_id, title="", anchor_uid="", anchor_sec="", anchor_name=""):
+    def ensure_room(self, room_id, title="", anchor_uid="", anchor_sec="", anchor_name="", web_rid=""):
         room_id = str(room_id or "").strip()
         if not room_id:
             return
@@ -225,14 +225,16 @@ class Store:
             try:
                 self._conn.execute(
                     "INSERT INTO rooms (room_id, title, anchor_uid, anchor_sec, anchor_name,"
-                    " first_seen, last_seen) VALUES (?,?,?,?,?,?,?)"
+                    " web_rid, first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?)"
                     " ON CONFLICT(room_id) DO UPDATE SET"
                     " title=COALESCE(NULLIF(excluded.title,''), rooms.title),"
                     " anchor_uid=COALESCE(NULLIF(excluded.anchor_uid,''), rooms.anchor_uid),"
                     " anchor_sec=COALESCE(NULLIF(excluded.anchor_sec,''), rooms.anchor_sec),"
                     " anchor_name=COALESCE(NULLIF(excluded.anchor_name,''), rooms.anchor_name),"
+                    " web_rid=COALESCE(NULLIF(excluded.web_rid,''), rooms.web_rid),"
                     " last_seen=excluded.last_seen",
-                    (room_id, title or "", anchor_uid or "", anchor_sec or "", anchor_name or "", ts, ts),
+                    (room_id, title or "", anchor_uid or "", anchor_sec or "", anchor_name or "",
+                     web_rid or "", ts, ts),
                 )
                 self._conn.commit()
             except Exception as exc:  # noqa: BLE001

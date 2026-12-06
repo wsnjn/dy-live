@@ -66,7 +66,7 @@
         <button class="nav-item" data-panel="im"><span class="ni-ico">💬</span><span class="ni-txt">私信</span></button>
         <button class="nav-item locked" data-panel="ai-avatar"><span class="ni-ico">🤖</span><span class="ni-txt">AI 分身</span><span class="ni-lock">🔒</span></button>
         <button class="nav-item locked" data-panel="companion"><span class="ni-ico">💗</span><span class="ni-txt">AI 伴侣</span><span class="ni-lock">🔒</span></button>
-        <button class="nav-item locked" data-panel="history"><span class="ni-ico">🕘</span><span class="ni-txt">历史复盘</span><span class="ni-lock">🔒</span></button>
+        <button class="nav-item" data-panel="history"><span class="ni-ico">🕘</span><span class="ni-txt">房间记录</span></button>
         <button class="nav-item" data-panel="settings"><span class="ni-ico">⚙️</span><span class="ni-txt">设置</span></button>
       </nav>
       <div class="nav-foot">
@@ -240,9 +240,21 @@
         </div>
       </section>
 
-      <!-- 历史复盘（占位） -->
+      <!-- 房间记录：监听过的直播间，点一下就能重新监听 -->
       <section class="panel" id="panel-history" hidden>
-        <div class="locked-banner">🕘 历史复盘 · 即将上线</div>
+        <div class="card glass rooms-history-card">
+          <div class="card-title">
+            房间记录
+            <span class="card-sub">监听过的直播间 · 点「重新监听」直接接上，不用再贴链接</span>
+          </div>
+          <div class="rooms-history-tools">
+            <input id="roomsHistorySearch" class="glass-input" type="text" placeholder="搜标题 / 主播 / 房间号">
+            <button class="ghost-btn" id="roomsHistoryRefresh">刷新</button>
+          </div>
+          <div class="rooms-history-list" id="roomsHistoryList">
+            <div class="queue-placeholder">还没监听记录</div>
+          </div>
+        </div>
       </section>
 
       <!-- 设置 -->

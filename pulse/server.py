@@ -416,6 +416,9 @@ class LiveHub:
             anchor_uid=anchor_uid,
             anchor_sec=anchor_sec,
             anchor_name=str(meta.get("anchor_name") or ""),
+            # 记下 web_rid（live.douyin.com/<这串>）：房间结束后内部 room_id 会失效，
+            # 「房间记录」页要靠 web_rid 才能一键重新监听
+            web_rid=("" if _looks_like_room_id(live_id) else str(live_id)),
         )
         if live_id not in self.rank_threads or not self.rank_threads[live_id].is_alive():
             t = threading.Thread(target=self._rank_loop, args=(live_id,), daemon=True,
@@ -1171,6 +1174,20 @@ async def ws_handler(hub, ws):
                 hub.resolve(msg.get("viewer_key") or "")
             elif t == "export":
                 hub.export_identity()
+            elif t == "rooms_history":
+                rows = hub.store.recent_rooms(int(msg.get("limit") or 60))
+                listening = set(hub.lives.keys())
+                for r in rows:
+                    r["listening"] = (r.get("room_id") in listening) or (r.get("web_rid") in listening)
+                    r["live_target"] = r.get("web_rid") or r.get("room_id") or ""
+                    if not r.get("viewer_count"):
+                        try:
+                            n = hub.store.room_viewer_count(r.get("room_id"))
+                            r["viewer_count"] = int(n or 0)
+                        except Exception:  # noqa: BLE001
+                            r["viewer_count"] = 0
+                await hub._send(ws, json.dumps({"type": "rooms_history", "rooms": rows,
+                                               "ts": time.time()}, ensure_ascii=False))
             elif t == "pk_identity":
                 await hub._send(ws, json.dumps({
                     "type": "pk_identity",
