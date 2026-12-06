@@ -247,6 +247,16 @@ class LiveHub:
             time.sleep(3.0)
             if not (self.main_auth or self.auth):
                 continue
+            # 每轮顺手给匿名观众做一次本地搭桥：同一 webcast_uid 在别处已破解就抄过来
+            try:
+                now_ts = time.time()
+                if now_ts - getattr(self, "_last_bridge_scan", 0) > 600:
+                    self._last_bridge_scan = now_ts
+                    scanned, fixed = self.store.bridge_anon_batch(2000)
+                    if fixed:
+                        print(f"[bridge] 扫描 {scanned} 个匿名，搭桥成功 {fixed} 个")
+            except Exception as exc:  # noqa: BLE001
+                print("[bridge] 搭桥失败:", exc)
             pending = self._pending_identity(40)
             if not pending:
                 time.sleep(20)

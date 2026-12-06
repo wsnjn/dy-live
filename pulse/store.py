@@ -477,6 +477,30 @@ class Store:
         except Exception:  # noqa: BLE001
             return {}
 
+    def bridge_anon_batch(self, limit=2000):
+        """主动搭桥：匿名观众（无 sec_uid）若其 webcast_uid 在别处已破解，就抄过来。
+
+        纯本地 SQL 关联，不发请求 —— 相当于把历史上「同一个人的另一次现身」
+        当作证据链。返回 (扫描数, 成功数)。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                """select viewer_key, webcast_uid from viewers
+                   where ifnull(sec_uid,'') = '' and ifnull(webcast_uid,'') <> ''
+                     and ifnull(real_nickname,'') = ''
+                     and ifnull(pay_grade_level,0) > 0
+                   limit ?""", (int(limit),)).fetchall()
+        scanned = len(rows)
+        fixed = 0
+        for r in rows:
+            try:
+                data = self.identity_by_webcast(r["webcast_uid"])
+                if data and (data.get("sec_uid") or data.get("real_nickname")):
+                    fixed += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return scanned, fixed
+
     def identity_by_webcast(self, webcast_uid):
         """同一个 webcast_uid 在别的行里已经解析出真实身份时，把它捞回来。
 
@@ -1104,7 +1128,9 @@ class Store:
         return {"rooms": rooms, "viewers": viewers, "visits": visits,
                 "events": events, "identified": identified, "path": self.path,
                 "pk_uids": pk_uids, "pk_bridged": pk_bridged, "pk_resolved": pk_resolved,
-                "pending": pending, "anon_pending": anon_pending}
+                "pending": pending, "anon_pending": anon_pending,
+                "anon_bridged": self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM viewers WHERE identity_source = 'bridge'").fetchone()["n"]}
 
 
 if __name__ == "__main__":
