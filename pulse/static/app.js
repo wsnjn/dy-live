@@ -515,6 +515,11 @@ function renderViewTabs(room) {
   }
 }
 const VIEWER_PAGE_SIZE = 20;
+function renderKpiLike(kpi) {
+  const el = document.getElementById("kpiLike");
+  if (el && kpi) el.textContent = (kpi.like_total || 0).toLocaleString("zh-CN");
+}
+
 function renderViewers(room) {
   const box = $("viewerList");
   if (!room) { box.innerHTML = ""; renderViewerPager(0, 0); return; }

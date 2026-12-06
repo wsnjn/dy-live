@@ -70,6 +70,8 @@ def _viewer_public(row, online=False, online_rank=0):
         "online_rank": int(online_rank or 0),
         "nickname": row.get("nickname") or "",
         "avatar": row.get("avatar") or "",
+        "club_name": row.get("club_name") or "",
+        "club_level": int(row.get("club_level") or 0),
         "real_nickname": row.get("real_nickname") or "",
         "masked": bool(row.get("masked")),
         "identity_status": row.get("identity_status") or ("known" if row.get("real_nickname") else ""),
@@ -470,6 +472,9 @@ class LiveHub:
         room_id = self.room_ids.get(live_id)
         etype = (ev or {}).get("type") or ""
         try:
+            if etype == "like":
+                self._count_like(live_id, ev)
+                return
             if etype == "room":
                 online = ev.get("online")
                 if room_id and online:
@@ -644,10 +649,21 @@ class LiveHub:
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,
                 "diamond": summary.get("gift_diamond") or 0,
+                "like_total": int((self.lives.get(live_id) or {}).get("like_total") or 0),
             },
         })
 
     # ---------------- 榜单轮询 ----------------
+    def _count_like(self, live_id, ev):
+        """本场点赞：LikeMessage.total 是本场累计，取最大值防回退。"""
+        total = int((ev or {}).get("total") or 0)
+        if total <= 0:
+            return
+        room = self.lives.get(live_id) or {}
+        if total > int(room.get("like_total") or 0):
+            room["like_total"] = total
+            self.lives[live_id] = room
+
     def _hunt_leak(self, live_id, room_id, web_rid, anchor_uid, anchor_sec):
         """匿名房间里试几组参数，看平台这次是否放行 sec_uid。
 
@@ -862,6 +878,7 @@ class LiveHub:
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,
                 "diamond": summary.get("gift_diamond") or 0,
+                "like_total": int((self.lives.get(live_id) or {}).get("like_total") or 0),
             },
             "ts": time.time(),
         }, ensure_ascii=False))

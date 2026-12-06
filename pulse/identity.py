@@ -137,6 +137,17 @@ def _avatar_url(user):
     return ""
 
 
+
+def _fans_club(user):
+    """粉丝团信息：{club_name, level}；没有返回空。"""
+    node = user.get("fans_club") if isinstance(user, dict) else None
+    inner = (node or {}).get("data") if isinstance(node, dict) else None
+    if isinstance(inner, dict):
+        return {"club_name": str(inner.get("club_name") or "")[:20],
+                "club_level": int(inner.get("level") or 0)}
+    return {"club_name": "", "club_level": 0}
+
+
 def parse_audience_list(payload):
     """REST /webcast/ranklist/audience/ → **当前在线观众列表**。
 
@@ -162,6 +173,8 @@ def parse_audience_list(payload):
             "sec_uid": _s(user.get("sec_uid")),
             "webcast_uid": _s(user.get("webcast_uid")),
             "avatar": _avatar_url(user),
+            "club_name": (_fans_club(user) or {}).get("club_name", ""),
+            "club_level": (_fans_club(user) or {}).get("club_level", 0),
             "nickname": _s(user.get("nickname")),
             "masked": uid == ANON_UID,
             "pay_grade_level": _pay_grade_level(user),

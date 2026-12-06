@@ -194,7 +194,8 @@ class Store:
         """老库增量升级：补上后来加的列，不丢已有数据。"""
         wanted = {
             "visits": [("rank_no", "INTEGER DEFAULT 0"), ("rank_score", "INTEGER DEFAULT 0")],
-            "viewers": [("seen_days", "INTEGER DEFAULT 0"), ("avatar", "TEXT DEFAULT ''")],
+            "viewers": [("seen_days", "INTEGER DEFAULT 0"), ("avatar", "TEXT DEFAULT ''"),
+                        ("club_name", "TEXT DEFAULT ''"), ("club_level", "INTEGER DEFAULT 0")],
             "rooms": [("viewer_count", "INTEGER DEFAULT 0"), ("web_rid", "TEXT DEFAULT ''")],
         }
         for table, columns in wanted.items():
@@ -339,6 +340,15 @@ class Store:
                 # PK 名单只有 uid：如果同一 uid 在别处已经拿到 sec_uid，就补过来
                 if viewer.get("uid") and not viewer.get("sec_uid"):
                     self.bridge_by_uid(viewer.get("uid"), key)
+                if viewer.get("club_name") or viewer.get("club_level"):
+                    try:
+                        self._conn.execute(
+                            "update viewers set club_name=?, club_level=? where viewer_key=?",
+                            (str(viewer.get("club_name") or "")[:20],
+                             int(viewer.get("club_level") or 0), key))
+                        self._conn.commit()
+                    except Exception:  # noqa: BLE001
+                        pass
                 if viewer.get("avatar"):
                     try:
                         self._conn.execute("update viewers set avatar=? where viewer_key=?",
@@ -723,7 +733,7 @@ class Store:
         since = _now() - 30 * 86400
         with self._lock:
             rows = self._conn.execute(
-                "SELECT v.viewer_key, v.uid, v.sec_uid, v.webcast_uid, v.nickname, v.masked,"
+                "SELECT v.viewer_key, v.uid, v.avatar, v.club_name, v.club_level, v.sec_uid, v.webcast_uid, v.nickname, v.masked,"
                 " v.real_nickname, v.identity_source, v.pay_grade_level, v.honor_level,"
                 " v.fan_club_level, v.follower_count, v.signature, v.note, v.first_seen,"
                 " s.first_seen AS s_first, s.last_seen AS s_last, s.event_count, s.chat_count,"
