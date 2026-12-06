@@ -644,6 +644,50 @@ class LiveHub:
                 continue
         return False
 
+    def _harvest_pk_rank(self, live_id, web_rid):
+        """拉 PK 榜单（HTTP），把 rank_list 里的真实 UID 收进库。
+
+        实测（2026-12-02 房间 563689302709）：
+          battle_armies[].rank_list[] → {nickname, user_id, user_id_str, webcast_uid, open_id}
+          普通人 user_id 是真实数字（如 77688341215），「神秘人」才是 111111。
+        这条通道比在线观众列表更抗匿名：弹幕被抹的那个 uid，这里还在。
+        """
+        if not web_rid:
+            return
+        try:
+            data = DouyinAPI.get_live_pk_rank(self.auth, web_rid)
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(data, dict):
+            return
+        now = int(time.time())
+        picked = 0
+        for army in data.get("battle_armies") or []:
+            for u in (army.get("rank_list") or []) + (army.get("rank_list_v2") or []):
+                if not isinstance(u, dict):
+                    continue
+                uid = str(u.get("user_id_str") or u.get("user_id") or "").strip()
+                nick = str(u.get("nickname") or "").strip()
+                if not uid or uid in ("0", "111111") or not nick:
+                    continue
+                try:
+                    self.store.record_viewer({
+                        "viewer_key": "u:" + uid, "uid": uid, "sec_uid": "",
+                        "webcast_uid": str(u.get("webcast_uid") or ""),
+                        "nickname": nick, "masked": "*" in nick,
+                        "real_nickname": "", "identity_source": "pk_rank",
+                        "follower_count": -1, "signature": "",
+                        "note": "PK 榜单（UID 可见）",
+                        "first_seen": now, "last_seen": now,
+                    })
+                    picked += 1
+                except Exception:  # noqa: BLE001
+                    continue
+        if picked:
+            self._enqueue({"type": "room_notice", "level": "info", "live_id": live_id,
+                           "ts": time.time(),
+                           "message": f"PK 榜单拿到 {picked} 个真实 UID（含 111111 以外的用户）"})
+
     def _rank_loop(self, live_id):
         """每 20 秒拉一次"在线观众列表"，每 60 秒拉一次千票榜。
 
@@ -709,6 +753,10 @@ class LiveHub:
                 has_sec = any(r.get("sec_uid") for r in rows)
                 if rows and not has_sec:
                     self._hunt_leak(live_id, room_id, web_rid, anchor_uid, anchor_sec)
+                # PK 榜单：battle_armies[].rank_list[] 里，普通人带真实 user_id，
+                # 只有「神秘人」才是 111111 —— 这是匿名房间目前最稳的 uid 来源。
+                if tick % 2 == 0:
+                    self._harvest_pk_rank(live_id, web_rid)
             except Exception as exc:  # noqa: BLE001
                 print(f"[audience] 在线观众列表失败: {type(exc).__name__}: {str(exc)[:100]}")
             # 平台在线观众面板的另外两个 tab（变化慢，每 3 次循环拉一次）：
