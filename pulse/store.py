@@ -946,9 +946,14 @@ class Store:
             pk_resolved = self._conn.execute(
                 "SELECT COUNT(*) AS n FROM viewers "
                 "WHERE identity_source IN ('pk','pk_rank','rank') AND real_nickname != ''").fetchone()["n"]
+            # 回填进度：有 sec_uid 但还没解析出真名的人数
+            pending = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM viewers "
+                "WHERE sec_uid != '' AND (real_nickname IS NULL OR real_nickname = '')").fetchone()["n"]
         return {"rooms": rooms, "viewers": viewers, "visits": visits,
                 "events": events, "identified": identified, "path": self.path,
-                "pk_uids": pk_uids, "pk_bridged": pk_bridged, "pk_resolved": pk_resolved}
+                "pk_uids": pk_uids, "pk_bridged": pk_bridged, "pk_resolved": pk_resolved,
+                "pending": pending}
 
 
 if __name__ == "__main__":

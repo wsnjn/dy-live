@@ -1633,6 +1633,13 @@ function mainLoop() {
     if (pk) pk.textContent = s.pk_uids ?? 0;
     if (br) br.textContent = s.pk_bridged ?? 0;
     if (rs) rs.textContent = s.pk_resolved ?? 0;
+    // 回填进度：已解析 / (已解析 + 待解析)
+    const done = s.identified ?? 0;
+    const pend = s.pending ?? 0;
+    const total = done + pend;
+    const bf = $("sbBackfill"), pd = $("sbPending");
+    if (bf) bf.textContent = total > 0 ? Math.round(done / total * 100) + "%" : "--";
+    if (pd) pd.textContent = pend.toLocaleString("zh-CN");
   }
 }
 
