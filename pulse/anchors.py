@@ -39,8 +39,27 @@ def _auth():
 
 
 def resolve(url):
-    """主页链接 → 主播基础信息（含当前是否在播）。"""
+    """支持两种链接：主播主页 / 直播间链接。"""
     from dy_apis.douyin_api import DouyinAPI
+    url = str(url or "").strip()
+    # 直播间链接：live.douyin.com/<web_rid>
+    if "live.douyin.com" in url:
+        import re
+        m = re.search(r"live\.douyin\.com/(\d+)", url)
+        if not m:
+            return None
+        web_rid = m.group(1)
+        info = DouyinAPI.get_live_info(_auth(), web_rid) or {}
+        return {
+            "name": info.get("anchor_name") or info.get("room_title") or "",
+            "uid": str(info.get("anchor_id") or info.get("user_id") or ""),
+            "sec_uid": info.get("sec_uid") or "",
+            "room_id": str(info.get("room_id") or ""),
+            "web_rid": web_rid,
+            "live_status": 1,
+            "url": url,
+            "checked_at": int(time.time()),
+        }
     info = DouyinAPI.get_user_info(_auth(), url) or {}
     u = info.get("user") or {}
     if not u:
