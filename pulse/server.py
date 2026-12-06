@@ -1174,6 +1174,12 @@ async def ws_handler(hub, ws):
                 hub.resolve(msg.get("viewer_key") or "")
             elif t == "export":
                 hub.export_identity()
+            elif t == "aggregate":
+                await hub._send(ws, json.dumps({
+                    "type": "aggregate",
+                    "rows": hub.store.aggregate_viewers(int(msg.get("limit") or 60)),
+                    "stats": hub.store.stats(),
+                    "ts": time.time()}, ensure_ascii=False))
             elif t == "rooms_history":
                 rows = hub.store.recent_rooms(int(msg.get("limit") or 60))
                 listening = set(hub.lives.keys())

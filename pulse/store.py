@@ -795,6 +795,34 @@ class Store:
             row = self._conn.execute("SELECT * FROM rooms WHERE room_id=?", (room_id,)).fetchone()
         return dict(row) if row else None
 
+    def aggregate_viewers(self, limit=50):
+        """跨房间汇总：按 viewer_key 合并多场数据（同一个人在不同房间自动合并）。
+
+        返回按累计钻石倒序的头部用户；同一个人只看一行。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                select v.viewer_key, v.nickname, v.real_nickname, v.sec_uid, v.uid,
+                       v.masked, v.pay_grade_level, v.identity_source,
+                       count(distinct s.room_id) as rooms,
+                       sum(s.event_count) as events,
+                       sum(s.chat_count) as chats,
+                       sum(s.gift_count) as gifts,
+                       sum(s.diamond) as diamond,
+                       max(s.last_seen) as last_seen
+                from visits s join viewers v on v.viewer_key = s.viewer_key
+                group by s.viewer_key
+                order by diamond desc, chats desc, last_seen desc
+                limit ?
+                """, (int(limit),)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["name"] = d.get("real_nickname") or d.get("nickname") or "匿名"
+            out.append(d)
+        return out
+
     def recent_rooms(self, limit=30):
         with self._lock:
             rows = self._conn.execute(

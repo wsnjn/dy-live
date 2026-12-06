@@ -1170,6 +1170,9 @@ function handleServerMsg(m) {
     toast(m.ok ? "已导出 " + m.count + " 条到 " + m.path : "导出失败");
   } else if (m.type === "pk") {
     if (State.rooms[m.live_id]) ingestPk(m.live_id, m.data);
+  } else if (m.type === "aggregate") {
+    if (m.stats) State.stats = m.stats;
+    renderAggregate(m);
   } else if (m.type === "rooms_history") {
     roomsHistory = m.rooms || [];
     renderRoomsHistory();
@@ -1279,6 +1282,31 @@ function initNav() {
   });
 }
 
+// ---------------- 跨房间汇总 ----------------
+let aggRows = [];
+function renderAggregate(msg) {
+  aggRows = (msg && msg.rows) || [];
+  const st = (msg && msg.stats) || {};
+  const sub = $("aggSub"), box = $("aggList"), modal = $("aggModal");
+  if (!modal || !box) return;
+  const total = aggRows.reduce((n, r) => n + (r.diamond || 0), 0);
+  if (sub) sub.textContent = `${st.rooms || 0} 个房间 · ${st.viewers || 0} 人 · 累计 ${total.toLocaleString("zh-CN")} 钻`;
+  box.innerHTML = aggRows.length ? aggRows.map((r, i) => {
+    const name = r.name || "匿名";
+    const real = r.real_nickname && r.nickname && r.real_nickname !== r.nickname ? `（${esc(r.nickname)}）` : "";
+    const badge = r.real_nickname ? "✅" : (r.masked ? "🔒" : "🔑");
+    const pay = r.pay_grade_level ? `<span class="agg-pay">消费${r.pay_grade_level}</span>` : "";
+    const rooms = `<span class="agg-rooms">${r.rooms} 个房间</span>`;
+    return `<div class="agg-row">` +
+      `<span class="agg-no">${i + 1}</span>` +
+      `<span class="agg-name">${badge} ${esc(String(name).slice(0, 16))}<i class="agg-alias">${real}</i></span>` +
+      `<span class="agg-dia">${(r.diamond || 0).toLocaleString("zh-CN")} 钻</span>` +
+      `<span class="agg-meta">${r.events || 0} 事件 · ${r.chats || 0} 弹幕 · ${r.gifts || 0} 礼物</span>` +
+      pay + rooms + `</div>`;
+  }).join("") : '<div class="queue-placeholder">还没有跨房间数据</div>';
+  modal.hidden = false;
+}
+
 // ---------------- 房间记录（监听过的直播间） ----------------
 let roomsHistory = [];
 function renderRoomsHistory() {
@@ -1329,6 +1357,11 @@ function initRoomsHistory() {
   if (refresh) refresh.addEventListener("click", requestRoomsHistory);
   const search = $("roomsHistorySearch");
   if (search) search.addEventListener("input", renderRoomsHistory);
+  // 跨房间汇总
+  const aggBtn = $("btnAggregate");
+  if (aggBtn) aggBtn.addEventListener("click", () => send({ type: "aggregate", limit: 60 }));
+  const aggClose = $("aggClose");
+  if (aggClose) aggClose.addEventListener("click", () => { const m = $("aggModal"); if (m) m.hidden = true; });
 }
 
 // ---------------- 房间标签页事件 ----------------

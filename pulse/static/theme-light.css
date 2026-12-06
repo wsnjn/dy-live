@@ -534,3 +534,20 @@ body.warm {
 .rh-btn:hover:not(:disabled) { background: #dbeafe; }
 .rh-btn:disabled { color: #d1d5db; background: #f9fafb; border-color: #e5e7eb; cursor: not-allowed; }
 .rh-live { font-size: 11px; color: #16a34a; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 999px; padding: 2px 8px; }
+
+/* ---------- 跨房间汇总弹层 ---------- */
+.agg-box { width: min(1000px, 94vw); max-height: 84vh; display: flex; flex-direction: column; }
+.agg-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.agg-row {
+  display: grid; grid-template-columns: 34px minmax(160px, 1.4fr) 100px minmax(200px, 1.6fr) auto auto;
+  gap: 10px; align-items: center;
+  padding: 7px 10px; border: 1px solid #eef0f3; border-radius: 9px; background: #fff; font-size: 12px;
+}
+.agg-row:hover { background: #fafbfc; }
+.agg-no { color: #9ca3af; font-weight: 600; text-align: right; }
+.agg-name { color: #1f2937; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agg-alias { font-style: normal; font-size: 11px; color: #9ca3af; margin-left: 4px; }
+.agg-dia { color: #b45309; font-weight: 600; }
+.agg-meta { color: #6b7280; font-size: 11px; }
+.agg-pay { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
+.agg-rooms { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
