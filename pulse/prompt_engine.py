@@ -9,6 +9,8 @@
     python -m pulse.prompt_engine --room <room_id> --limit 8
 """
 import argparse
+
+from pulse import knowledge
 import sqlite3
 import time
 from pathlib import Path
@@ -59,9 +61,12 @@ def _visit_days(con_key):
     return n
 
 
-def suggest(room_id, limit=8, now=None):
+def suggest(room_id, limit=8, now=None, anchor_id=None):
     """生成提词建议：按价值排序，每条带原因。"""
     now = now or time.time()
+    persona = knowledge.load_persona(anchor_id)
+    kb = knowledge.load_kb()
+    idx_seen = {}
     out = []
     for r in _rows(room_id):
         name = (r.get("real_nickname") or r.get("nickname") or "").strip() or "这位朋友"
@@ -85,7 +90,9 @@ def suggest(room_id, limit=8, now=None):
         else:
             kind, why, score = "new", "本场首次出现", 30
 
-        text = TPL[kind].format(name=name, level=club)
+        text = knowledge.render(kind, persona, kb, idx_seen.get(kind, 0),
+                                name=name, club_level=club, diamond=diamond)
+        idx_seen[kind] = idx_seen.get(kind, 0) + 1
         sig = str(r.get("signature") or "")
         for city in CITY_HINT:
             if city in sig:
@@ -113,8 +120,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--room", required=True, help="直播间内部 room_id")
     ap.add_argument("--limit", type=int, default=6)
+    ap.add_argument("--anchor", default=None, help="主播 id（对应 kb/personas/<id>.json）")
     a = ap.parse_args()
-    res = suggest(a.room, a.limit)
+    res = suggest(a.room, a.limit, anchor_id=a.anchor)
     print(f"提词建议（{len(res)} 条）：")
     for i, x in enumerate(res, 1):
         print(f"  {i}. {x['text']}")
