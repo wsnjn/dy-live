@@ -265,7 +265,10 @@ class Store:
         """
         if not viewer or not viewer.get("viewer_key"):
             return
-        if not int(viewer.get("pay_grade_level") or 0) and not int((event or {}).get("diamond") or 0):
+        # 只挡「完全无凭据」的噪音：没等级、没送礼、也没 uid/sec_uid
+        if (not int(viewer.get("pay_grade_level") or 0)
+                and not int((event or {}).get("diamond") or 0)
+                and not viewer.get("uid") and not viewer.get("sec_uid")):
             return
         ts = int(event.get("ts") or _now())
         kind = (event.get("type") or "unknown").strip()
@@ -341,7 +344,9 @@ class Store:
         例外：真的送了礼物（diamond>0）说明有消费，仍然保留。
         """
         if viewer and viewer.get("viewer_key"):
-            if not int(viewer.get("pay_grade_level") or 0) and not int(viewer.get("diamond") or 0):
+            if (not int(viewer.get("pay_grade_level") or 0)
+                    and not int(viewer.get("diamond") or 0)
+                    and not viewer.get("uid") and not viewer.get("sec_uid")):
                 return
         if viewer and viewer.get("viewer_key"):
             with self._lock:

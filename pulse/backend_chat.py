@@ -9,6 +9,8 @@
     python -m pulse.backend_chat --json
 """
 import argparse
+import time
+from pathlib import Path
 import json
 import re
 import urllib.request
@@ -114,16 +116,54 @@ def audience():
         return []
 
 
+def sync_to_store(room_id):
+    """把后台实名观众写进 Pulse 库（真实昵称 + 等级 + 粉丝团 + 音浪）。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from pulse.store import Store
+    rows = audience()
+    st = Store()
+    n = 0
+    for r in rows:
+        try:
+            key = "b:" + str(r.get("name") or "")
+            st.record_viewer({
+                "viewer_key": key,
+                "nickname": r.get("name") or "",
+                "real_nickname": r.get("name") or "",
+                "identity_source": "backend",
+                "pay_grade_level": int(r.get("level") or 0),
+                "club_name": r.get("club") or "",
+                "club_level": 0,
+                "avatar": r.get("avatar") or "",
+                "uid": "", "sec_uid": "",
+            })
+            st.record_event(room_id, {"viewer_key": key,
+                                      "pay_grade_level": int(r.get("level") or 0),
+                                      "nickname": r.get("name") or ""},
+                            {"type": "backend", "diamond": int(r.get("value") or 0),
+                             "ts": int(time.time())})
+            n += 1
+        except Exception as exc:  # noqa: BLE001
+            print("  同步失败", r.get("name"), exc)
+    st.close()
+    return n
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--chat", action="store_true", help="只读聊天区")
+    ap.add_argument("--sync", action="store_true", help="写入 Pulse 库")
+    ap.add_argument("--room", default="", help="内部 room_id")
     a = ap.parse_args()
     meta = room_meta()
     rows = audience()
     data = {"meta": meta, "audience": rows}
     if a.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
+        if a.sync and a.room:
+            print("已同步到库:", sync_to_store(a.room), "人")
     else:
         print(f"主播：{meta['anchor']}（已播 {meta['live_for']}）"
               f"｜音浪 {meta['yinlang']}｜送礼人数 {meta['gifters']}")
