@@ -477,6 +477,20 @@ class Store:
         except Exception:  # noqa: BLE001
             return {}
 
+    def save_rank_scores(self, room_id, pairs):
+        """把页面快照的本场贡献值落库（visits.rank_score）。"""
+        if not room_id or not pairs:
+            return
+        with self._lock:
+            for key, score in pairs:
+                try:
+                    self._conn.execute(
+                        "update visits set rank_score=? where viewer_key=? and room_id=?",
+                        (int(score), key, room_id))
+                except Exception:  # noqa: BLE001
+                    continue
+            self._conn.commit()
+
     def bridge_anon_batch(self, limit=2000):
         """主动搭桥：匿名观众（无 sec_uid）若其 webcast_uid 在别处已破解，就抄过来。
 

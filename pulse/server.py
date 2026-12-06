@@ -681,7 +681,7 @@ class LiveHub:
         if not room_id:
             return
         rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
-        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows)
+        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows, room_id)
         summary = self.store.room_summary(room_id) or {}
         online = self.online.get(live_id) or {}
         identified = sum(1 for r in rows if r.get("identity_source"))
@@ -708,7 +708,7 @@ class LiveHub:
         })
 
     # ---------------- 榜单轮询 ----------------
-    def _merge_snapshot_contrib(self, rows):
+    def _merge_snapshot_contrib(self, rows, room_id=None):
         """把页面快照里的真实贡献值贴到对应观众身上（页面含不在场的人）。"""
         snap = self._page_snap() or {}
         contrib = snap.get("contribution") or []
@@ -716,12 +716,19 @@ class LiveHub:
             return rows, 0, 0
         by_name = {str(c.get("name") or ""): int(c.get("diamond") or 0) for c in contrib}
         hit = 0
+        pairs = []
         for r in rows:
             name = str(r.get("nickname") or "")
             val = by_name.get(name)
             if val:
                 r["rank_score"] = val
+                pairs.append((r.get("viewer_key"), val))
                 hit += 1
+        if pairs and room_id:
+            try:
+                self.store.save_rank_scores(room_id, pairs)
+            except Exception as exc:  # noqa: BLE001
+                print("[contrib] 落库失败:", exc)
         total = sum(by_name.values())
         return rows, hit, total
 
@@ -979,7 +986,7 @@ class LiveHub:
                                              "viewers": [], "kpi": {}}, ensure_ascii=False))
             return
         rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
-        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows)
+        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows, room_id)
         summary = self.store.room_summary(room_id) or {}
         online = self.online.get(live_id) or {}
         await self._send(ws, json.dumps({
