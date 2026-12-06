@@ -202,17 +202,34 @@ class LiveHub:
         self._backfill_thread.start()
 
     def _pending_identity(self, limit=40):
-        """按重要度挑出「有 sec_uid、没真实名、不是脱敏」的记录。"""
+        """按重要度挑出「有 sec_uid、没真实名、不是脱敏」的记录。
+
+        实测待解析 1.7 万人里绝大多数 pay_grade_level=0（只出现在旧房间的观众列表里，
+        没留下消费等级），所以光按 pay 排等于没排。真正的价值信号是账本上的行为：
+            1. 送过礼物的人（按累计钻石从高到低）—— 刷客，最该先出真名
+            2. 发过言的人（按弹幕数）—— 活跃互动
+            3. 消费等级高的人
+            4. 最近还出现过的人
+        """
         rows = []
         try:
             with self.store._lock:  # noqa: SLF001 - 同模块内部读
                 cur = self.store._conn.execute(  # noqa: SLF001
                     """
-                    select viewer_key, sec_uid, nickname, pay_grade_level
-                    from viewers
-                    where sec_uid <> '' and (real_nickname is null or real_nickname = '')
-                      and (masked = 0 or masked is null)
-                    order by pay_grade_level desc, last_seen desc
+                    select v.viewer_key, v.sec_uid, v.nickname, v.pay_grade_level, v.uid,
+                           (select coalesce(sum(s.diamond), 0) from visits s
+                              where s.viewer_key = v.viewer_key) as dia,
+                           (select coalesce(sum(s.chat_count), 0) from visits s
+                              where s.viewer_key = v.viewer_key) as chats
+                    from viewers v
+                    where v.sec_uid <> ''
+                      and (v.real_nickname is null or v.real_nickname = '')
+                      and (v.masked = 0 or v.masked is null)
+                    order by (dia > 0) desc,
+                             dia desc,
+                             v.pay_grade_level desc,
+                             chats desc,
+                             v.last_seen desc
                     limit ?
                     """, (int(limit),))
                 rows = [dict(r) for r in cur.fetchall()]
@@ -234,12 +251,16 @@ class LiveHub:
                 if not key or key in self._backfill_seen:
                     continue
                 self._backfill_seen.add(key)
+                pay = int(row.get("pay_grade_level") or 0)
+                dia = int(row.get("dia") or 0)
+                # 送过礼物的（刷客）插队到 2；其余历史回填保持最低 3
+                prio = 2 if (dia > 0 or pay >= 30) else 3
                 self.resolver.consider({
                     "viewer_key": key,
                     "sec_uid": row.get("sec_uid"),
                     "nickname": row.get("nickname") or "",
                     "masked": False,
-                }, priority=3)          # 历史回填，最低优先，闲时才做
+                }, priority=prio)
 
     def push_auth_ok(self):  # 兼容占位（保留旧调用点）
         pass
