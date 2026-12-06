@@ -1183,6 +1183,8 @@ function handleServerMsg(m) {
     renderCrawlResult(m);
   } else if (m.type === "im_msg") {
     renderImMessage(m);
+  } else if (m.type === "im_history") {
+    renderImHistory(m);
   } else if (m.type === "im_status") {
     updateImStatus(m);
   } else if (m.type === "im_sent") {
@@ -1664,6 +1666,9 @@ function renderImMessage(msg) {
   const d = msg.data || {};
   const box = $("imList");
   if (!box) return;
+  // 清掉"暂无消息"空态提示
+  const ph = box.querySelector(".im-empty");
+  if (ph) ph.remove();
   const ts = d.ts ? d.ts * 1000 : Date.now();
   const el = document.createElement("div");
   el.className = "im-msg";
@@ -1672,6 +1677,29 @@ function renderImMessage(msg) {
     '<span class="im-time">' + timeStr(ts) + '</span></div>' + imContentHTML(d);
   box.appendChild(el);
   while (box.children.length > 200) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+// 私信历史（服务端落库的，刷新页面也不丢）
+function renderImHistory(msg) {
+  const box = $("imList");
+  if (!box) return;
+  const rows = (msg && msg.messages) || [];
+  box.innerHTML = "";
+  if (!rows.length) {
+    box.innerHTML = '<div class="queue-placeholder im-empty">还没有私信记录。' +
+      '点「连接」后，有人给你发私信就会出现在这里（抖音没有提供"拉取历史会话列表"的公开接口，' +
+      '所以我们只能从连接成功那一刻开始接收并入库）。</div>';
+    return;
+  }
+  rows.forEach(r => {
+    const el = document.createElement("div");
+    el.className = "im-msg";
+    el.innerHTML = '<div class="im-head"><span class="im-sender">' + esc(r.sender_id || "未知") + '</span>' +
+      '<span class="im-time">' + timeStr((r.ts || 0) * 1000) + '</span></div>' +
+      '<div class="im-text">' + esc(r.text || "") + '</div>';
+    box.appendChild(el);
+  });
   box.scrollTop = box.scrollHeight;
 }
 function updateImStatus(msg) {
@@ -1684,6 +1712,8 @@ function renderImSent(msg) {
 }
 function initImPanel() {
   $("imStartBtn").addEventListener("click", () => { send({ type: "im_start" }); });
+  // 进面板先显示已入库的私信（刷新页面也不丢）
+  send({ type: "im_history" });
   $("imStopBtn").addEventListener("click", () => { send({ type: "im_stop" }); });
   $("imSendBtn").addEventListener("click", () => {
     const to = $("imTo").value.trim();

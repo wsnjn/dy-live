@@ -938,6 +938,10 @@ class LiveHub:
 
     # ---------------- 私信（IM） ----------------
     def on_im_message(self, data):
+        try:
+            self.store.save_im_message(data)
+        except Exception:  # noqa: BLE001
+            pass
         self._enqueue({"type": "im_msg", "ts": time.time(), "data": data})
 
     def push_im_status(self, state, message=""):
@@ -1174,6 +1178,10 @@ async def ws_handler(hub, ws):
                 hub.resolve(msg.get("viewer_key") or "")
             elif t == "export":
                 hub.export_identity()
+            elif t == "im_history":
+                await hub._send(ws, json.dumps({"type": "im_history",
+                                               "messages": hub.store.im_history(int(msg.get("limit") or 200)),
+                                               "ts": time.time()}, ensure_ascii=False))
             elif t == "aggregate":
                 await hub._send(ws, json.dumps({
                     "type": "aggregate",

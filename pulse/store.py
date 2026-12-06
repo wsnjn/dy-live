@@ -94,6 +94,15 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_room ON events(room_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_viewer ON events(viewer_key, id);
 
+CREATE TABLE IF NOT EXISTS im_messages (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT DEFAULT '',
+    sender_id       TEXT DEFAULT '',
+    msg_type        INTEGER DEFAULT 0,
+    text            TEXT DEFAULT '',
+    ts              INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_im_ts ON im_messages(ts);
 CREATE TABLE IF NOT EXISTS speech_templates (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     scene     TEXT DEFAULT 'welcome',   -- welcome 欢迎 / qi Q人 / maintain 维护
@@ -794,6 +803,32 @@ class Store:
         with self._lock:
             row = self._conn.execute("SELECT * FROM rooms WHERE room_id=?", (room_id,)).fetchone()
         return dict(row) if row else None
+
+    def save_im_message(self, data):
+        """私信落到库里：私信面板关掉/刷新后还能看到历史。"""
+        if not isinstance(data, dict):
+            return
+        text = str(data.get("text") or "")
+        if not text:
+            ct = data.get("content")
+            if isinstance(ct, dict):
+                text = str(ct.get("text") or ct.get("raw") or "")[:500]
+            elif ct is not None:
+                text = str(ct)[:500]
+        with self._lock:
+            self._conn.execute(
+                "insert into im_messages (conversation_id, sender_id, msg_type, text, ts)"
+                " values (?,?,?,?,?)",
+                (str(data.get("conversation_id") or ""), str(data.get("sender_id") or ""),
+                 int(data.get("message_type") or 0), text[:1000], int(data.get("ts") or _now())))
+            self._conn.commit()
+
+    def im_history(self, limit=200):
+        with self._lock:
+            rows = self._conn.execute(
+                "select conversation_id, sender_id, msg_type, text, ts from im_messages"
+                " order by id desc limit ?", (int(limit),)).fetchall()
+        return [dict(r) for r in reversed(rows)]
 
     def aggregate_viewers(self, limit=50):
         """跨房间汇总：按 viewer_key 合并多场数据（同一个人在不同房间自动合并）。
