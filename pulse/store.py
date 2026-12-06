@@ -495,8 +495,20 @@ class Store:
         for r in rows:
             try:
                 data = self.identity_by_webcast(r["webcast_uid"])
-                if data and (data.get("sec_uid") or data.get("real_nickname")):
-                    fixed += 1
+                if not data or not (data.get("sec_uid") or data.get("real_nickname")):
+                    continue
+                with self._lock:
+                    self._conn.execute(
+                        """update viewers set
+                             sec_uid = case when ifnull(sec_uid,'')='' then ? else sec_uid end,
+                             uid = case when ifnull(uid,'') in ('','0','111111') then ? else uid end,
+                             real_nickname = case when ifnull(real_nickname,'')='' then ? else real_nickname end,
+                             identity_source = case when ifnull(identity_source,'')='' then 'bridge' else identity_source end
+                           where viewer_key = ?""",
+                        (data.get("sec_uid") or "", data.get("uid") or "",
+                         data.get("real_nickname") or "", r["viewer_key"]))
+                    self._conn.commit()
+                fixed += 1
             except Exception:  # noqa: BLE001
                 continue
         return scanned, fixed

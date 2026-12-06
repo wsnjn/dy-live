@@ -1206,6 +1206,17 @@ function handleServerMsg(m) {
   } else if (m.type === "im_sent_text") {
     if (m.ok) { toast("已发送"); setTimeout(() => { if (imCurrentConv) openImConv(imCurrentConv); }, 900); }
     else toast("发送失败：" + (m.detail || ""));
+  } else if (m.type === "bridge_notice") {
+    const n = m.count || 0;
+    if (n > 0) {
+      toast("🔓 新认人 " + n + " 个（匿名搭桥）");
+      const pd = $("sbPending");
+      if (pd) {
+        pd.style.transition = "color .3s";
+        pd.style.color = "#16a34a";
+        setTimeout(() => { pd.style.color = ""; }, 2500);
+      }
+    }
   } else if (m.type === "im_conversations") {
     renderImConversations(m);
   } else if (m.type === "im_history") {

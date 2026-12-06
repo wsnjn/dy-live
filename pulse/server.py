@@ -255,6 +255,7 @@ class LiveHub:
                     scanned, fixed = self.store.bridge_anon_batch(2000)
                     if fixed:
                         print(f"[bridge] 扫描 {scanned} 个匿名，搭桥成功 {fixed} 个")
+                        self._broadcast_bridge(fixed)
             except Exception as exc:  # noqa: BLE001
                 print("[bridge] 搭桥失败:", exc)
             pending = self._pending_identity(40)
@@ -724,6 +725,14 @@ class LiveHub:
             print("[snap] 页面快照失败:", exc)
         self._snap_cache = (now, data)
         return data
+
+    def _broadcast_bridge(self, fixed):
+        """搭桥成功：推给所有前端，状态栏闪 + toast 提示。"""
+        try:
+            self._enqueue({"type": "bridge_notice", "count": int(fixed),
+                           "ts": time.time()})
+        except Exception:  # noqa: BLE001
+            pass
 
     def _count_like(self, live_id, ev):
         """本场点赞：LikeMessage.total 是本场累计，取最大值防回退。"""
