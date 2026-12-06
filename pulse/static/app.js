@@ -510,6 +510,10 @@ function renderViewTabs(room) {
     if (btn) btn.textContent = base + (count === undefined ? "" : " (" + count + ")");
   };
   setLabel("contrib1000", "1000贡献用户", c.count);
+    if (c.total_diamond) {
+      const lab = $("tabContrib1000") || document.querySelector('[data-tab="contrib1000"]');
+      if (lab) lab.title = "合计 " + c.total_diamond.toLocaleString("zh-CN") + " 钻";
+    }
   setLabel("high_level", "高等级用户", h.count);
   const hint = $("viewHint");
   if (!hint) return;

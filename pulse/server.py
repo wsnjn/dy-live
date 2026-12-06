@@ -629,6 +629,7 @@ class LiveHub:
         if not room_id:
             return
         rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
+        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows)
         summary = self.store.room_summary(room_id) or {}
         online = self.online.get(live_id) or {}
         identified = sum(1 for r in rows if r.get("identity_source"))
@@ -655,6 +656,23 @@ class LiveHub:
         })
 
     # ---------------- 榜单轮询 ----------------
+    def _merge_snapshot_contrib(self, rows):
+        """把页面快照里的真实贡献值贴到对应观众身上（页面含不在场的人）。"""
+        snap = self._page_snap() or {}
+        contrib = snap.get("contribution") or []
+        if not contrib:
+            return rows, 0, 0
+        by_name = {str(c.get("name") or ""): int(c.get("diamond") or 0) for c in contrib}
+        hit = 0
+        for r in rows:
+            name = str(r.get("nickname") or "")
+            val = by_name.get(name)
+            if val:
+                r["rank_score"] = val
+                hit += 1
+        total = sum(by_name.values())
+        return rows, hit, total
+
     def _tabs_with_snapshot(self, live_id, rows):
         """观众分组：接口给不出时，用页面快照（真实 1000 贡献用户）兜底。"""
         tabs = dict(self.audience_tabs.get(live_id) or {})
@@ -669,7 +687,9 @@ class LiveHub:
                     if key and key not in keys:
                         keys.append(key)
                 if keys:
-                    tabs["contrib1000"] = {"count": int(snap.get("contrib_count") or len(contrib)), "keys": keys,
+                    tabs["contrib1000"] = {"count": int(snap.get("contrib_count") or len(contrib)),
+                                           "total_diamond": sum(int(c.get("diamond") or 0) for c in contrib),
+                                           "keys": keys,
                                            "source": "page"}
         except Exception as exc:  # noqa: BLE001
             print("[tabs] 快照兜底失败:", exc)
@@ -899,6 +919,7 @@ class LiveHub:
                                              "viewers": [], "kpi": {}}, ensure_ascii=False))
             return
         rows = rules.decorate(self.store.room_viewers(room_id), self.rules_cfg)
+        rows, _snap_hit, _snap_total = self._merge_snapshot_contrib(rows)
         summary = self.store.room_summary(room_id) or {}
         online = self.online.get(live_id) or {}
         await self._send(ws, json.dumps({
