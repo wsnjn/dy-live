@@ -459,3 +459,28 @@ body.warm {
   white-space: nowrap;
 }
 .room-tab.active .rt-meta { background: #dbeafe; border-color: #bfdbfe; color: #1d4ed8; }
+
+/* ---------- 观众榜分页器 ---------- */
+.viewer-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 4px 2px;
+  border-top: 1px solid #eef0f3;
+  margin-top: 4px;
+}
+.viewer-pager .pg-info { font-size: 12px; color: #6b7280; }
+.viewer-pager .pg-info b { color: #1f2937; font-weight: 600; }
+.viewer-pager .pg-btns { display: flex; gap: 6px; }
+.viewer-pager .pg-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #374151;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.viewer-pager .pg-btn:hover:not(:disabled) { background: #f3f4f6; border-color: #d1d5db; }
+.viewer-pager .pg-btn:disabled { color: #d1d5db; cursor: not-allowed; }

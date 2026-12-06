@@ -33,6 +33,7 @@ function fmtDur(sec) { const p = n => String(n).padStart(2, "0"); return p(Math.
 const State = {
   connected: false, activeId: null, rooms: {}, order: [], startTs: Date.now(),
   viewMode: "all",
+  viewerPage: 0,   // 观众榜当前页（一页 20 条）
 };
 function newRoom(id) {
   return {
@@ -470,15 +471,26 @@ function filteredViewers(room) {
     }
   }
   const q = ($("viewerSearch") && $("viewerSearch").value || "").trim().toLowerCase();
-  const f = ($("viewerFilter") && $("viewerFilter").value) || "all";
+  const f = ($("viewerFilter") && $("viewerFilter").value) || "active";
   if (q) {
     list = list.filter(v => [v.name, v.real_nickname, v.nickname, v.short_id, v.uid]
       .some(x => (x || "").toString().toLowerCase().includes(q)));
   }
-  if (f === "masked") list = list.filter(v => v.masked);
+  // 默认只看「有互动」的：只进场不说话不送礼的人默认隐藏，避免列表拉得太长
+  const hasAction = v => (v.chat_count || 0) > 0 || (v.gift_count || 0) > 0 ||
+    (v.diamond || 0) > 0 || (v.contrib || 0) > 1 || (v.like_count || 0) > 0;
+  if (f === "active") list = list.filter(hasAction);
+  else if (f === "lurker") list = list.filter(v => !hasAction(v) || (v.tags || []).some(t => t.key === "lurker"));
+  else if (f === "masked") list = list.filter(v => v.masked);
   else if (f === "identified") list = list.filter(v => v.identity_status === "known");
   else if (f !== "all") list = list.filter(v => (v.tags || []).some(t => t.key === f));
-  return list.slice(0, 300);
+  // 排序：贡献高的在前，其次礼物钻石、弹幕数，最后按最近出现
+  list = list.slice().sort((a, b) =>
+    (b.contrib || 0) - (a.contrib || 0) ||
+    (b.diamond || 0) - (a.diamond || 0) ||
+    (b.chat_count || 0) - (a.chat_count || 0) ||
+    (b.last_seen || 0) - (a.last_seen || 0));
+  return list;
 }
 function renderViewTabs(room) {
   const tabs = (room && room.tabs) || {};
@@ -502,16 +514,44 @@ function renderViewTabs(room) {
     hint.textContent = "";
   }
 }
+const VIEWER_PAGE_SIZE = 20;
 function renderViewers(room) {
   const box = $("viewerList");
-  if (!room) { box.innerHTML = ""; return; }
+  if (!room) { box.innerHTML = ""; renderViewerPager(0, 0); return; }
   renderViewTabs(room);
   const list = filteredViewers(room);
   if (!list.length) {
     box.innerHTML = '<div class="queue-placeholder">暂无观众 · 等弹幕 / 礼物 / 进场事件，或榜单还没刷新</div>';
+    renderViewerPager(0, 0);
     return;
   }
-  box.innerHTML = list.map(viewerRow).join("");
+  const pages = Math.max(1, Math.ceil(list.length / VIEWER_PAGE_SIZE));
+  if (State.viewerPage >= pages) State.viewerPage = pages - 1;
+  if (State.viewerPage < 0) State.viewerPage = 0;
+  const start = State.viewerPage * VIEWER_PAGE_SIZE;
+  box.innerHTML = list.slice(start, start + VIEWER_PAGE_SIZE).map(viewerRow).join("");
+  renderViewerPager(list.length, pages);
+}
+
+// 分页器：一页 20 条，避免列表拉到几百条把页面撑爆
+function renderViewerPager(total, pages) {
+  const el = $("viewerPager");
+  if (!el) return;
+  if (!total || pages <= 1) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  const page = State.viewerPage + 1;
+  el.innerHTML =
+    `<span class="pg-info">共 <b>${total}</b> 人 · 第 <b>${page}</b>/<b>${pages}</b> 页</span>` +
+    `<span class="pg-btns">` +
+    `<button class="pg-btn" data-pg="first" ${page <= 1 ? "disabled" : ""}>⏮</button>` +
+    `<button class="pg-btn" data-pg="prev" ${page <= 1 ? "disabled" : ""}>上一页</button>` +
+    `<button class="pg-btn" data-pg="next" ${page >= pages ? "disabled" : ""}>下一页</button>` +
+    `<button class="pg-btn" data-pg="last" ${page >= pages ? "disabled" : ""}>⏭</button>` +
+    `</span>`;
 }
 // ---------------- 大R榜 ----------------
 function renderRank(room) {
@@ -673,14 +713,30 @@ function initIdentity() {
   });
   $("idClose").addEventListener("click", closeIdentity);
   $("identityBackdrop").addEventListener("click", closeIdentity);
-  $("viewerSearch").addEventListener("input", () => renderViewers(activeRoom()));
-  $("viewerFilter").addEventListener("change", () => renderViewers(activeRoom()));
+  $("viewerSearch").addEventListener("input", () => { State.viewerPage = 0; renderViewers(activeRoom()); });
+  $("viewerFilter").addEventListener("change", () => { State.viewerPage = 0; renderViewers(activeRoom()); });
   $("viewToggle").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (!btn) return;
     State.viewMode = btn.dataset.view;
+    State.viewerPage = 0;
     $("viewToggle").querySelectorAll("button").forEach(b => b.classList.toggle("on", b === btn));
     renderViewers(activeRoom());
+  });
+  // 观众榜分页
+  const pager = $("viewerPager");
+  if (pager) pager.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-pg]");
+    if (!btn || btn.disabled) return;
+    const room = activeRoom();
+    const total = filteredViewers(room).length;
+    const pages = Math.max(1, Math.ceil(total / VIEWER_PAGE_SIZE));
+    const act = btn.dataset.pg;
+    if (act === "first") State.viewerPage = 0;
+    else if (act === "prev") State.viewerPage = Math.max(0, State.viewerPage - 1);
+    else if (act === "next") State.viewerPage = Math.min(pages - 1, State.viewerPage + 1);
+    else if (act === "last") State.viewerPage = pages - 1;
+    renderViewers(room);
   });
   $("idSpeechTabs").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-scene]");

@@ -136,7 +136,8 @@
               </div>
               <input id="viewerSearch" class="glass-input viewer-search" type="text" placeholder="搜名字或 ID">
               <select id="viewerFilter" class="glass-input viewer-filter" title="按标签筛选">
-                <option value="all">全部</option>
+                <option value="active" selected>有互动</option>
+            <option value="all">全部</option>
                 <option value="big_r">大R</option>
                 <option value="regular">常客</option>
                 <option value="new">新客</option>
@@ -152,6 +153,7 @@
               <span>用户</span><span>身份</span><span>来场</span><span title="优先用平台贡献榜的值；平台没给这个人的，显示 ≈本次监听累计">贡献</span><span>弹幕</span><span>最近发言</span><span>标签</span>
             </div>
             <div class="viewer-list" id="viewerList"></div>
+          <div class="viewer-pager" id="viewerPager" hidden></div>
           </div>
         </div>
 
