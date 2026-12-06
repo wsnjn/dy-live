@@ -1020,7 +1020,7 @@ let ws = null;
 function connectWS() {
   try {
     ws = new WebSocket(WS_URL);
-    ws.onopen = () => { State.connected = true; updateConnUI(); try { ws.send(JSON.stringify({ type: "rooms" })); } catch (_) {} };
+    ws.onopen = () => { State.connected = true; updateConnUI(); try { ws.send(JSON.stringify({ type: "rooms" })); } catch (_) {} try { ws.send(JSON.stringify({ type: "im_conversations" })); } catch (_) {} };
     ws.onmessage = (e) => { try { handleServerMsg(JSON.parse(e.data)); } catch (_) {} };
     ws.onclose = () => { State.connected = false; updateConnUI(); setTimeout(connectWS, 2000); };
     ws.onerror = () => { try { ws.close(); } catch (_) {} };
@@ -1276,6 +1276,11 @@ function switchPanel(name) {
   document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.panel === name));
   // 进「房间记录」页时顺手拉一次最新列表
   if (name === "history") requestRoomsHistory();
+  // 进「私信」页时拉会话列表 + 已落库的私信（init 时 WS 可能还没连上，那时发会丢）
+  if (name === "im") {
+    send({ type: "im_conversations" });
+    send({ type: "im_history" });
+  }
 }
 function initNav() {
   document.querySelectorAll(".nav-item").forEach(btn => {
