@@ -1187,6 +1187,41 @@ async def ws_handler(hub, ws):
                 await hub._send(ws, json.dumps({"type": "im_conversations",
                     "rows": hub.store.list_conversations(),
                     "ts": time.time()}, ensure_ascii=False))
+            elif t == "im_open":
+                name = str(msg.get("name") or "").strip()
+                try:
+                    from pulse.im_bridge import ImBridge
+                    br = ImBridge()
+                    opened = br.open_conversation(name)
+                    if opened != "OK":
+                        await hub._send(ws, json.dumps({"type": "im_thread", "name": name,
+                            "ok": False, "reason": opened, "rows": [],
+                            "ts": time.time()}, ensure_ascii=False))
+                        return
+                    import time as _t
+                    _t.sleep(1.8)
+                    data = br.read_messages(limit=int(msg.get("limit") or 80))
+                    await hub._send(ws, json.dumps({"type": "im_thread", "name": name,
+                        "ok": True, "title": data.get("title") or name,
+                        "total": data.get("total") or 0,
+                        "rows": data.get("rows") or [], "ts": time.time()}, ensure_ascii=False))
+                except Exception as exc:  # noqa: BLE001
+                    await hub._send(ws, json.dumps({"type": "im_thread", "name": name,
+                        "ok": False, "reason": f"{type(exc).__name__}: {exc}"[:160],
+                        "rows": [], "ts": time.time()}, ensure_ascii=False))
+            elif t == "im_text_send":
+                text = str(msg.get("text") or "").strip()
+                try:
+                    from pulse.im_bridge import ImBridge
+                    br = ImBridge()
+                    res = br.send_message(text, confirm=True)
+                    await hub._send(ws, json.dumps({"type": "im_sent_text", "ok": bool(res.get("ok")),
+                        "detail": res.get("detail") or res.get("reason") or "",
+                        "text": text, "ts": time.time()}, ensure_ascii=False))
+                except Exception as exc:  # noqa: BLE001
+                    await hub._send(ws, json.dumps({"type": "im_sent_text", "ok": False,
+                        "detail": f"{type(exc).__name__}: {exc}"[:160], "text": text,
+                        "ts": time.time()}, ensure_ascii=False))
             elif t == "im_history":
                 await hub._send(ws, json.dumps({"type": "im_history",
                                                "messages": hub.store.im_history(int(msg.get("limit") or 200)),

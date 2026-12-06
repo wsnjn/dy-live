@@ -1183,6 +1183,11 @@ function handleServerMsg(m) {
     renderCrawlResult(m);
   } else if (m.type === "im_msg") {
     renderImMessage(m);
+  } else if (m.type === "im_thread") {
+    renderImThread(m);
+  } else if (m.type === "im_sent_text") {
+    if (m.ok) { toast("已发送"); setTimeout(() => { if (imCurrentConv) openImConv(imCurrentConv); }, 900); }
+    else toast("发送失败：" + (m.detail || ""));
   } else if (m.type === "im_conversations") {
     renderImConversations(m);
   } else if (m.type === "im_history") {
@@ -1687,6 +1692,39 @@ function renderImMessage(msg) {
   box.scrollTop = box.scrollHeight;
 }
 
+let imCurrentConv = "";
+function renderImThread(msg) {
+  const box = $("imThread");
+  const head = $("imThreadHead");
+  if (!box) return;
+  if (head) head.textContent = (msg && msg.ok ? (msg.title || msg.name) : (msg && msg.name ? msg.name + "（打开失败）" : "选一个会话开始聊天"))
+    + (msg && msg.total ? " · " + msg.total + " 条" : "");
+  if (!msg || !msg.ok) {
+    box.innerHTML = '<div class="queue-placeholder">' + esc((msg && msg.reason) || "没能打开这个会话") + '</div>';
+    return;
+  }
+  const rows = msg.rows || [];
+  if (!rows.length) { box.innerHTML = '<div class="queue-placeholder">这个会话还没有消息</div>'; return; }
+  box.innerHTML = rows.map(r =>
+    `<div class="im-bubble ${r.from_me ? "me" : "peer"}">${esc(r.text || "")}</div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+function openImConv(name) {
+  imCurrentConv = name || "";
+  send({ type: "im_open", name: imCurrentConv });
+  const head = $("imThreadHead");
+  if (head) head.textContent = "正在打开 " + imCurrentConv + " …";
+}
+function sendImText() {
+  const input = $("imText");
+  if (!input) return;
+  const text = (input.value || "").trim();
+  if (!text) { toast("先输入内容"); return; }
+  if (!imCurrentConv) { toast("先点一个会话"); return; }
+  send({ type: "im_text_send", text: text });
+  input.value = "";
+}
+
 // 会话列表（从浏览器页面导入的）
 function renderImConversations(msg) {
   const box = $("imConvList");
@@ -1699,7 +1737,7 @@ function renderImConversations(msg) {
   }
   box.innerHTML = rows.map(r => {
     const t = r.ts ? timeStr(r.ts * 1000) : "";
-    return `<div class="im-conv-row" data-cid="${esc(r.cid || "")}">` +
+    return `<div class="im-conv-row" data-cid="${esc(r.cid || "")}" data-name="${esc(r.name || "")}">` +
       `<span class="im-conv-name">${esc(r.name || r.cid || "")}</span>` +
       `<span class="im-conv-time">${esc(t)}</span>` +
       `<span class="im-conv-msg">${esc(r.last_msg || "")}</span></div>`;
@@ -1736,6 +1774,18 @@ function updateImStatus(msg) {
 function renderImSent(msg) {
   $("imSendStatus").textContent = msg.ok ? ("发送成功 → " + (msg.to_user_id || "")) : ("发送失败：" + (msg.error || "未知"));
 }
+function initImThreadEvents() {
+  const list = $("imConvList");
+  if (list) list.addEventListener("click", (e) => {
+    const row = e.target.closest(".im-conv-row");
+    if (row) openImConv(row.dataset.name || (row.querySelector(".im-conv-name") || {}).textContent || "");
+  });
+  const btn = $("imTextSend");
+  if (btn) btn.addEventListener("click", sendImText);
+  const input = $("imText");
+  if (input) input.addEventListener("keydown", (e) => { if (e.key === "Enter") sendImText(); });
+}
+
 function initImPanel() {
   $("imStartBtn").addEventListener("click", () => { send({ type: "im_start" }); });
   // 进面板先显示已入库的私信（刷新页面也不丢）
@@ -1803,6 +1853,7 @@ function init() {
   initToggles();
   initCrawlPanel();
   initImPanel();
+  initImThreadEvents();
   initIdentity();
   initRoomsHistory();
   initQuickOpen();

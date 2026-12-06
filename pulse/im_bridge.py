@@ -115,7 +115,10 @@ class ImBridge:
                 hit = find();
               }
               if (!hit) return 'NOT_FOUND';
-              hit.click();
+              const tgt = hit.querySelector('[class*="rowArea2"]') || hit;
+              for (const ev of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+                tgt.dispatchEvent(new MouseEvent(ev, {bubbles:true, cancelable:true, view:window, button:0}));
+              }
               return 'OK';
             })()
             """ % (json.dumps(name), _CONV_SEL)
