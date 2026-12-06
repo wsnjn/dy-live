@@ -395,3 +395,52 @@ button.primary {
   line-height: 1.5;
   text-align: center;
 }
+
+/* ---------- 黑底黑字修正：toast / 弹幕昵称 / 迷你窗 ---------- */
+/* app.css 里 #toast 是深色底（rgba(15,18,34,.92)），浅色主题下 --text 变成深灰，
+   于是黑底黑字看不清。这里统一改成白底深字。 */
+#toast {
+  background: #ffffff !important;
+  color: #1f2937 !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .12) !important;
+  font-weight: 500;
+}
+
+/* 弹幕/迷你窗里的昵称原来是很浅的粉紫（#f0c0ff），白底上看不清 */
+.dm-nick,
+.mini-msg b {
+  color: #7c3aed !important;
+}
+
+/* 迷你弹幕窗：确保是白底、有边框 */
+#miniWindow {
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, .14) !important;
+}
+#miniWindow .mini-list { background: #fafbfc !important; border-radius: 10px; }
+.mini-msg { color: #374151 !important; }
+
+/* 右键菜单同理 */
+#contextMenu {
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, .16) !important;
+}
+.ctx-item { color: #1f2937 !important; }
+.ctx-item:hover { background: #f3f4f6 !important; }
+
+/* ---------- 「伴侣模式」暖色主题在浅色设计下也要保持可读 ---------- */
+/* app.css 的 body.warm 会把 --bg0/--glass-bg 改成深紫，但 --text 仍是深灰，
+   结果整页黑底黑字。这里把暖色模式的底色也压回浅色，只保留暖色调强调色。 */
+body.warm {
+  --bg0: #fdf6f9;
+  --bg1: #fbeff5;
+  --glass-bg: #ffffff;
+  --glass-bg-strong: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --dim: #9ca3af;
+  background: #fdf6f9 !important;
+}
