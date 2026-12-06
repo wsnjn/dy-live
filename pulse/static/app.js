@@ -910,6 +910,8 @@ function drawWave(room) {
 
 // ---------------- Toast ----------------
 function toast(msg) {
+  // 空消息会留下一个没有文字的小方块（用户看到的就是那个黑/白弹窗），直接忽略
+  if (!msg || !String(msg).trim()) return;
   let t = $("toast");
   if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
   t.textContent = msg; t.classList.add("show");
