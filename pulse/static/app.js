@@ -290,8 +290,15 @@ function renderTabs() {
     const r = State.rooms[id];
     const st = r.state;
     const label = r.label ? esc(r.label) : ("直播间 " + esc(id));
-    return `<div class="room-tab ${id === State.activeId ? "active" : ""} ${st}" data-id="${esc(id)}">` +
-      `<span class="rt-dot"></span><span>${label}</span>` +
+    // 标签上带人数/已知身份数，多房间时一眼能看出哪个房间有料
+    const viewers = (r.serverViewers || []).length;
+    const known = (r.serverViewers || []).filter(v => v.real_nickname).length;
+    const meta = viewers
+      ? `<span class="rt-meta">${viewers}${known ? " · ✅" + known : ""}</span>`
+      : "";
+    const stateText = st === "listening" ? "监听中" : st === "connecting" ? "连接中" : st === "error" ? "异常" : "";
+    return `<div class="room-tab ${id === State.activeId ? "active" : ""} ${st}" data-id="${esc(id)}" title="${esc(label)} · ${esc(stateText)}${viewers ? " · " + viewers + " 人" : ""}">` +
+      `<span class="rt-dot"></span><span class="rt-label">${label}</span>${meta}` +
       `<button class="rt-close" data-close="${esc(id)}">✕</button></div>`;
   }).join("");
   renderAnchorChip();
@@ -1200,14 +1207,15 @@ function initRightPanel() {
     const id = parseLiveId($("liveInput").value);
     if (!id) { toast("请输入直播间链接 / ID"); return; }
     $("liveInput").value = "";
-    // 控制台一次只盯一个房间：本地先把其它标签页收掉，服务端也会停掉它们
-    Object.keys(State.rooms).forEach(rid => { if (rid !== id) delete State.rooms[rid]; });
-    State.order = [id];
-    State.activeId = id;
+    // 多房间同时监听：新房间是「加一个标签」而不是「顶掉旧的」。
+    // 关掉某个房间用标签上的 ✕（会发 stop）。
     getRoom(id);
-    send({ type: "start", live_id: id });
+    send({ type: "start", live_id: id, keep_others: true });
+    State.activeId = id;
     closeIdentity();
     refreshActive();
+    const n = State.order.filter(x => State.rooms[x]).length;
+    if (n > 1) toast(`已加入第 ${n} 个房间（同时监听中）`);
   });
   $("liveStopBtn").addEventListener("click", () => { if (State.activeId) send({ type: "stop", live_id: State.activeId }); });
   $("btnClear").addEventListener("click", clearData);
