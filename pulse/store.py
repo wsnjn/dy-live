@@ -900,6 +900,33 @@ class Store:
                     writer.writerow([row[k] for k in rows[0].keys()])
         return len(rows)
 
+    def pk_identity_rows(self, limit=60):
+        """PK 通道拿到的真实 UID 清单：谁还没搭桥、谁已经有真名。
+
+        返回每条包含 uid / 直播间显示名 / 是否已有 sec_uid / 真实昵称 /
+        最近出现时间 / 在哪些房间出现过。
+        """
+        out = []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                select v.uid, v.nickname, v.real_nickname, v.sec_uid, v.identity_source,
+                       v.pay_grade_level, v.last_seen,
+                       (select count(distinct s.room_id) from visits s where s.viewer_key = v.viewer_key) as rooms,
+                       (select group_concat(distinct s.room_id) from visits s where s.viewer_key = v.viewer_key) as room_ids
+                from viewers v
+                where v.identity_source in ('pk','pk_rank') and v.uid not in ('','0','111111')
+                order by (v.real_nickname <> '') desc, v.last_seen desc
+                limit ?
+                """, (int(limit),)).fetchall()
+            for r in rows:
+                d = dict(r)
+                d["bridged"] = bool(d.get("sec_uid"))
+                d["resolved"] = bool(d.get("real_nickname"))
+                d.pop("sec_uid", None)
+                out.append(d)
+        return out
+
     def stats(self):
         with self._lock:
             rooms = self._conn.execute("SELECT COUNT(*) AS n FROM rooms").fetchone()["n"]

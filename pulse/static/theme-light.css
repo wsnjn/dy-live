@@ -484,3 +484,30 @@ body.warm {
 }
 .viewer-pager .pg-btn:hover:not(:disabled) { background: #f3f4f6; border-color: #d1d5db; }
 .viewer-pager .pg-btn:disabled { color: #d1d5db; cursor: not-allowed; }
+
+/* ---------- PK 身份卡 ---------- */
+.pk-id-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }
+.pki-pill {
+  padding: 2px 8px; font-size: 11px; line-height: 16px;
+  color: #374151; background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 999px;
+}
+.pki-pill b { color: #1f2937; font-weight: 600; }
+.pki-pill.ok { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+.pki-pill.ok b { color: #15803d; }
+.pki-hint { font-size: 10px; color: #9ca3af; }
+.pk-id-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.pki-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px; border-radius: 8px; background: #fafbfc;
+  font-size: 12px;
+}
+.pki-row:hover { background: #f3f4f6; }
+.pki-name { color: #1f2937; font-weight: 500; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pki-uid { color: #9ca3af; font-size: 11px; }
+.pki-pay { color: #b45309; font-size: 11px; }
+.pki-rooms { color: #6b7280; font-size: 11px; margin-left: auto; }
+.pki-state { font-size: 11px; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+.pki-state.known { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+.pki-state.bridged { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; }
+.pki-state.wait { color: #6b7280; background: #f3f4f6; border: 1px solid #e5e7eb; }
+.pki-more { font-size: 11px; color: #9ca3af; text-align: center; padding: 4px; }

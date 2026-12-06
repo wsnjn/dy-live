@@ -1150,6 +1150,12 @@ async def ws_handler(hub, ws):
                 hub.resolve(msg.get("viewer_key") or "")
             elif t == "export":
                 hub.export_identity()
+            elif t == "pk_identity":
+                await hub._send(ws, json.dumps({
+                    "type": "pk_identity",
+                    "rows": hub.store.pk_identity_rows(int(msg.get("limit") or 60)),
+                    "stats": hub.store.stats(),
+                    "ts": time.time()}, ensure_ascii=False))
             elif t == "stats":
                 await hub._send(ws, json.dumps({"type": "stats", "stats": hub.store.stats(),
                                                 "resolver": hub.resolver.stats_payload(),

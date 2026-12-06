@@ -553,6 +553,39 @@ function renderViewerPager(total, pages) {
     `<button class="pg-btn" data-pg="last" ${page >= pages ? "disabled" : ""}>⏭</button>` +
     `</span>`;
 }
+// ---------------- PK 身份卡 ----------------
+// PK 名单里 uid 是真实的（只有神秘人才是 111111），这里把「拿到 uid 但还没对上真名」
+// 的人单独列出来：等他们在任何会下发 sec_uid 的房间出现，就能自动搭桥。
+function renderPkIdentity(msg) {
+  const card = $("pkIdCard");
+  if (!card) return;
+  const rows = (msg && msg.rows) || [];
+  const st = (msg && msg.stats) || {};
+  if (!rows.length) { card.hidden = true; return; }
+  card.hidden = false;
+  const total = st.pk_uids || rows.length;
+  const bridged = st.pk_bridged || 0;
+  const resolved = st.pk_resolved || 0;
+  $("pkIdSummary").innerHTML =
+    `<span class="pki-pill">拿到 <b>${total}</b></span>` +
+    `<span class="pki-pill ok">搭桥 <b>${bridged}</b></span>` +
+    `<span class="pki-pill ok">真名 <b>${resolved}</b></span>` +
+    `<span class="pki-hint">搭桥 = 这个 uid 在别的房间拿到过 sec_uid</span>`;
+  $("pkIdList").innerHTML = rows.slice(0, 12).map(r => {
+    const name = r.real_nickname || r.nickname || "未知";
+    const state = r.resolved
+      ? '<span class="pki-state known">✅ 真名</span>'
+      : (r.bridged ? '<span class="pki-state bridged">🔑 已搭桥</span>'
+        : '<span class="pki-state wait">⏳ 等搭桥</span>');
+    const pay = r.pay_grade_level ? `<span class="pki-pay">消费${r.pay_grade_level}</span>` : "";
+    const rooms = r.rooms ? `<span class="pki-rooms">${r.rooms} 个房间</span>` : "";
+    const uid = String(r.uid || "");
+    return `<div class="pki-row">` +
+      `<span class="pki-name" title="uid ${esc(uid)}">${esc(String(name).slice(0, 14))}</span>` +
+      `<span class="pki-uid mono">${esc(uid.slice(-8))}</span>${pay}${state}${rooms}</div>`;
+  }).join("") + (rows.length > 12 ? `<div class="pki-more">还有 ${rows.length - 12} 人…</div>` : "");
+}
+
 // ---------------- 大R榜 ----------------
 function renderRank(room) {
   const card = $("rankCard");
@@ -1137,6 +1170,9 @@ function handleServerMsg(m) {
     toast(m.ok ? "已导出 " + m.count + " 条到 " + m.path : "导出失败");
   } else if (m.type === "pk") {
     if (State.rooms[m.live_id]) ingestPk(m.live_id, m.data);
+  } else if (m.type === "pk_identity") {
+    if (m.stats) State.stats = m.stats;
+    renderPkIdentity(m);
   } else if (m.type === "crawl_result") {
     renderCrawlResult(m);
   } else if (m.type === "im_msg") {
@@ -1635,6 +1671,8 @@ function refreshViewersQuiet() {
   // 顺带刷新一次库统计（PK 身份数会随收割增长）
   State._statsTick = (State._statsTick || 0) + 1;
   if (State._statsTick % 2 === 1) send({ type: "stats" });
+  // PK 身份卡每 36 秒刷新一次（收割是后台持续发生的）
+  if (State._statsTick % 3 === 1) send({ type: "pk_identity" });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
