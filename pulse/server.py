@@ -508,6 +508,18 @@ class LiveHub:
         except Exception as exc:  # noqa: BLE001
             print(f"[hub] 事件入库失败: {type(exc).__name__}: {exc}")
 
+    def _gift_price(self, name):
+        """礼物价目表兜底：平台礼物消息没带钻石数时，用本地表估。"""
+        try:
+            if not hasattr(self, "_gift_prices"):
+                import json as _json, os as _os
+                path = _os.path.join(_os.path.dirname(__file__), "gift_prices.json")
+                with open(path, encoding="utf-8") as fh:
+                    self._gift_prices = _json.load(fh)
+            return int(self._gift_prices.get(str(name or "").strip()) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
     def on_pk_event(self, live_id, ev):
         self.seq += 1
         self._enqueue({
