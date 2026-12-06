@@ -79,6 +79,8 @@
       <section class="panel" id="panel-dashboard">
         <!-- 直播间标签页 -->
         <div class="room-tabs" id="roomTabs"></div>
+        <!-- 当前主播：昵称 + 主页跳转 -->
+        <a class="anchor-chip" id="anchorChip" hidden target="_blank" rel="noopener"></a>
 
         <!-- 空态 -->
         <div class="empty-state" id="emptyState">
@@ -340,6 +342,11 @@
     <span class="sb-item">运行 <b class="mono" id="sbUptime">00:00:00</b></span>
     <span class="sb-item">接收速率 <b class="mono" id="sbRate">0.0</b> msg/s</span>
     <span class="sb-item">监听 <b class="mono" id="sbRooms">0</b> 个房间</span>
+    <span class="sb-item" title="PK 通道拿到的真实 UID 数 / 其中已在别的房间对上 sec_uid 的 / 已解析出真名的">
+      PK 身份 <b class="mono" id="sbPkUid">0</b>
+      <span class="sb-sub">/ 搭桥 <b class="mono" id="sbPkBridged">0</b></span>
+      <span class="sb-sub">/ 真名 <b class="mono" id="sbPkResolved">0</b></span>
+    </span>
     <button class="sb-item sb-log" id="sbLog">📜 日志</button>
     <span class="sb-hint">右键打开主题菜单</span>
   </footer>

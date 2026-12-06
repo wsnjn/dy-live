@@ -317,6 +317,9 @@ class Store:
                 wc = viewer.get("webcast_uid") or ""
                 if wc and key.startswith("w:"):
                     self._absorb_duplicate(key, wc)
+                # PK 名单只有 uid：如果同一 uid 在别处已经拿到 sec_uid，就补过来
+                if viewer.get("uid") and not viewer.get("sec_uid"):
+                    self.bridge_by_uid(viewer.get("uid"), key)
                 self._identity[key] = dict(self._identity.get(key) or {}, **viewer)
                 self._viewers[key] = dict(self._viewers.get(key) or {}, **viewer)
 
@@ -387,6 +390,44 @@ class Store:
                 return moved
         except Exception:  # noqa: BLE001
             return 0
+
+    def bridge_by_uid(self, uid, viewer_key):
+        """uid ↔ sec_uid 搭桥。
+
+        PK 名单只给 uid（没有 sec_uid），而在线观众列表常常同时给 uid + sec_uid。
+        同一 uid 在别的行里已经拿到 sec_uid 时，把它补到这一行，等于用 PK 的 uid
+        反查出了身份 —— 匿名房间里这是能自动补人的关键一步。
+        """
+        uid = str(uid or "").strip()
+        if not uid or uid in ("0", "111111") or not viewer_key:
+            return {}
+        try:
+            with self._lock:
+                r = self._conn.execute(
+                    """select real_nickname, sec_uid, identity_source, signature, follower_count,
+                              webcast_uid, pay_grade_level
+                       from viewers
+                       where uid = ? and sec_uid <> ''
+                       order by last_seen desc limit 1""", (uid,)).fetchone()
+                if not r:
+                    return {}
+                data = dict(r)
+                self._conn.execute(
+                    """update viewers set
+                          sec_uid = case when sec_uid = '' then ? else sec_uid end,
+                          real_nickname = case when real_nickname = '' then ? else real_nickname end,
+                          identity_source = case when identity_source = '' or identity_source = 'pk'
+                                                 then ? else identity_source end,
+                          signature = case when signature = '' then ? else signature end,
+                          follower_count = case when follower_count < 0 then ? else follower_count end
+                       where viewer_key = ?""",
+                    (data.get("sec_uid") or "", data.get("real_nickname") or "",
+                     data.get("identity_source") or "rank", data.get("signature") or "",
+                     int(data.get("follower_count") or -1), viewer_key))
+                self._conn.commit()
+                return data
+        except Exception:  # noqa: BLE001
+            return {}
 
     def identity_by_webcast(self, webcast_uid):
         """同一个 webcast_uid 在别的行里已经解析出真实身份时，把它捞回来。
@@ -867,8 +908,20 @@ class Store:
             events = self._conn.execute("SELECT COUNT(*) AS n FROM events").fetchone()["n"]
             identified = self._conn.execute(
                 "SELECT COUNT(*) AS n FROM viewers WHERE identity_source != ''").fetchone()["n"]
+            # PK 通道战果：拿到多少真实 uid / 其中搭桥到 sec_uid / 已解析出真名
+            pk_uids = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM viewers "
+                "WHERE identity_source IN ('pk','pk_rank') AND uid NOT IN ('','0','111111')").fetchone()["n"]
+            pk_bridged = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM viewers "
+                "WHERE identity_source IN ('pk','pk_rank','rank') AND uid NOT IN ('','0','111111') "
+                "AND sec_uid != ''").fetchone()["n"]
+            pk_resolved = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM viewers "
+                "WHERE identity_source IN ('pk','pk_rank','rank') AND real_nickname != ''").fetchone()["n"]
         return {"rooms": rooms, "viewers": viewers, "visits": visits,
-                "events": events, "identified": identified, "path": self.path}
+                "events": events, "identified": identified, "path": self.path,
+                "pk_uids": pk_uids, "pk_bridged": pk_bridged, "pk_resolved": pk_resolved}
 
 
 if __name__ == "__main__":

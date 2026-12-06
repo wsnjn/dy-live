@@ -979,6 +979,8 @@ function handleServerMsg(m) {
     }
     if (!State.activeId && State.order.length) State.activeId = State.order[0];
     if (m.type === "hello" && m.auth) setAuthBar(m.auth.ok, m.auth.message);
+    // 库统计（含 PK 三项）随时存起来，底部状态栏每帧读取
+    if (m.stats) State.stats = m.stats;
     // 连上就知道风控状态：被挡了就直接挂红条，别让运营一直等真名
     if (m.type === "hello" && m.resolver && m.resolver.blocked_seconds > 0) {
       setAuthBar(false, m.resolver.blocked_reason);
@@ -1533,6 +1535,13 @@ function mainLoop() {
     if (State._tn % 4 === 0) renderWordCloud(r);
   }
   $("sbUptime").textContent = fmtDur(Math.floor((Date.now() - State.startTs) / 1000));
+  if (State.stats) {
+    const s = State.stats;
+    const pk = $("sbPkUid"), br = $("sbPkBridged"), rs = $("sbPkResolved");
+    if (pk) pk.textContent = s.pk_uids ?? 0;
+    if (br) br.textContent = s.pk_bridged ?? 0;
+    if (rs) rs.textContent = s.pk_resolved ?? 0;
+  }
 }
 
 function init() {
@@ -1567,6 +1576,9 @@ function refreshViewersQuiet() {
   if (!room || room.state === "idle") return;
   if (document.hidden) return;   // 页面在后台时不打扰
   send({ type: "viewers", live_id: room.liveId });
+  // 顺带刷新一次库统计（PK 身份数会随收割增长）
+  State._statsTick = (State._statsTick || 0) + 1;
+  if (State._statsTick % 2 === 1) send({ type: "stats" });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
