@@ -372,6 +372,14 @@ function renderKPI(room) {
   $("imsOnline").textContent = online || "--";
   $("imsGift").textContent = k.gift || room.counters.gift;
   renderKpiLike((room && room.kpi) || {});
+  // 「已识别」口径：没真名但有 UID 时改叫「有 UID」，避免看着像 0
+  {
+    const card = document.querySelector('[data-kpi="identified"] .kpi-label');
+    if (card) {
+      const real = k.identified || 0, uid = k.with_uid || 0;
+      card.textContent = real > 0 ? "已识别真名" : (uid > 0 ? "有 UID" : "已识别真名");
+    }
+  }
 }
 
 // ---------------- 场上人名单（以服务端库里的人为准） ----------------

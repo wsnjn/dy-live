@@ -639,7 +639,7 @@ class LiveHub:
             "room_id": room_id,
             "viewers": [_viewer_public(r, r.get("viewer_key") in online,
                                        online.get(r.get("viewer_key"), 0)) for r in rows],
-            "tabs": self.audience_tabs.get(live_id) or {},
+            "tabs": self._tabs_with_snapshot(live_id, rows),
             "kpi": {
                 "viewers": self.store.room_viewer_count(room_id),
                 "listed": len(rows),
@@ -655,6 +655,26 @@ class LiveHub:
         })
 
     # ---------------- 榜单轮询 ----------------
+    def _tabs_with_snapshot(self, live_id, rows):
+        """观众分组：接口给不出时，用页面快照（真实 1000 贡献用户）兜底。"""
+        tabs = dict(self.audience_tabs.get(live_id) or {})
+        try:
+            snap = self._page_snap() or {}
+            contrib = snap.get("contribution") or []
+            if contrib:
+                by_name = {str(r.get("nickname") or ""): r.get("viewer_key") for r in rows}
+                keys = []
+                for c in contrib:
+                    key = by_name.get(str(c.get("name") or ""))
+                    if key and key not in keys:
+                        keys.append(key)
+                if keys:
+                    tabs["contrib1000"] = {"count": int(snap.get("contrib_count") or len(contrib)), "keys": keys,
+                                           "source": "page"}
+        except Exception as exc:  # noqa: BLE001
+            print("[tabs] 快照兜底失败:", exc)
+        return tabs
+
     def _page_snap(self):
         """页面快照（本场点赞/在线观众/1000贡献用户），60 秒缓存。"""
         import time as _t
@@ -892,6 +912,7 @@ class LiveHub:
                 "online": len(online) if online else (summary.get("peak_online") or 0),
                 "online_exact": bool(online),
                 "identified": sum(1 for r in rows if r.get("identity_source")),
+                "with_uid": sum(1 for r in rows if r.get("uid") or r.get("webcast_uid") or r.get("sec_uid")),
                 "masked": sum(1 for r in rows if r.get("masked")),
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,

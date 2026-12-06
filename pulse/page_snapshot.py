@@ -59,16 +59,27 @@ def _num(text):
 
 
 def _contrib_rows(seg):
-    """从「1000贡献用户」段落解析：序号 / 昵称 / 粉丝团 / 贡献值。"""
+    """解析「1000贡献用户」：序号 / 昵称 / [粉丝团] / 贡献值。"""
     lines = [l.strip() for l in seg.split("\n") if l.strip()]
+    val_re = re.compile(r"^[\d,]+(\.\d+)?\s*(万|千)?$")
     rows = []
     for i, line in enumerate(lines):
-        if re.fullmatch(r"\d{1,3}", line) and i + 3 < len(lines):
-            name, club, val = lines[i + 1], lines[i + 2], lines[i + 3]
-            if "：" in name or len(name) > 14:
-                continue
-            rows.append({"rank": int(line), "name": name, "club": club,
-                         "diamond": _num(val)})
+        if not re.fullmatch(r"\d{1,3}", line):
+            continue
+        if i + 2 >= len(lines):
+            break
+        name = lines[i + 1]
+        if not name or name in ("-", "—") or "：" in name or len(name) > 14:
+            continue
+        # 有粉丝团时是 名字/团名/数值；没有时是 名字/数值
+        if val_re.match(lines[i + 2]):
+            club, val = "", lines[i + 2]
+        elif i + 3 < len(lines) and val_re.match(lines[i + 3]):
+            club, val = lines[i + 2], lines[i + 3]
+        else:
+            continue
+        rows.append({"rank": int(line), "name": name, "club": club,
+                     "diamond": _num(val)})
     return rows
 
 
@@ -80,13 +91,15 @@ def snapshot():
               or re.search(r"在线观众\s*[·\s]*([\d,]+)", flat))
     total = re.search(r"在线观众\s*\|?\s*[·\s]*\|?\s*([\d,]+)", flat)
     seg_start = text.find("1000贡献用户")
-    contrib = _contrib_rows(text[seg_start:seg_start + 200]) if seg_start >= 0 else []
+    head_cnt = re.search(r"1000贡献用户\((\d+)\)", text)
+    contrib = _contrib_rows(text[seg_start:seg_start + 900]) if seg_start >= 0 else []
     return {
         "ts": int(time.time()),
         "like_total": _num(like.group(1)) if like else 0,
         "online": _num(online.group(1)) if online else 0,
         "online_total": _num(total.group(1)) if total else 0,
         "contribution": contrib,
+        "contrib_count": int(head_cnt.group(1)) if head_cnt else len(contrib),
     }
 
 
