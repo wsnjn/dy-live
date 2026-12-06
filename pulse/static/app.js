@@ -1860,7 +1860,13 @@ function mainLoop() {
     const total = done + pend;
     const bf = $("sbBackfill"), pd = $("sbPending");
     if (bf) bf.textContent = total > 0 ? Math.round(done / total * 100) + "%" : "--";
-    if (pd) pd.textContent = pend.toLocaleString("zh-CN");
+    if (pd) {
+      // 待解析只算「有 sec_uid 能查主页」的；匿名无凭据的另算，避免看着像没干活
+      const anon = s.anon_pending ?? 0;
+      pd.textContent = pend.toLocaleString("zh-CN") +
+        (anon > 0 ? " ｜ 无凭据 " + anon.toLocaleString("zh-CN") : "");
+      pd.title = "待解析 = 有 sec_uid、有等级、还没查到真名的人；无凭据 = 有等级但完全匿名、暂时查不到的人";
+    }
   }
 }
 

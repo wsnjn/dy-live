@@ -1058,6 +1058,21 @@ class Store:
                 out.append(d)
         return out
 
+    def queue_counts(self):
+        """队列口径：可解析 / 等搭桥（有 webcast_uid 没 sec_uid）/ 完全无凭据。"""
+        with self._lock:
+            def c(sql):
+                return self._conn.execute(sql).fetchone()[0]
+            base = ("from viewers where ifnull(real_nickname,'')=''"
+                    " and ifnull(pay_grade_level,0)>0")
+            return {
+                "resolvable": c("select count(*) " + base + " and ifnull(sec_uid,'')<>''"),
+                "bridge_wait": c("select count(*) " + base +
+                                 " and ifnull(sec_uid,'')='' and ifnull(webcast_uid,'')<>''"),
+                "no_proof": c("select count(*) " + base +
+                              " and ifnull(sec_uid,'')='' and ifnull(webcast_uid,'')=''"),
+            }
+
     def stats(self):
         with self._lock:
             rooms = self._conn.execute("SELECT COUNT(*) AS n FROM rooms").fetchone()["n"]
@@ -1080,11 +1095,16 @@ class Store:
             # 回填进度：有 sec_uid 但还没解析出真名的人数
             pending = self._conn.execute(
                 "SELECT COUNT(*) AS n FROM viewers "
-                "WHERE sec_uid != '' AND (real_nickname IS NULL OR real_nickname = '')").fetchone()["n"]
+                "WHERE sec_uid != '' AND (real_nickname IS NULL OR real_nickname = '') "
+                "AND IFNULL(pay_grade_level, 0) > 0").fetchone()["n"]
+            anon_pending = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM viewers "
+                "WHERE (real_nickname IS NULL OR real_nickname = '') "
+                "AND IFNULL(pay_grade_level, 0) > 0 AND sec_uid = ''").fetchone()["n"]
         return {"rooms": rooms, "viewers": viewers, "visits": visits,
                 "events": events, "identified": identified, "path": self.path,
                 "pk_uids": pk_uids, "pk_bridged": pk_bridged, "pk_resolved": pk_resolved,
-                "pending": pending}
+                "pending": pending, "anon_pending": anon_pending}
 
 
 if __name__ == "__main__":
