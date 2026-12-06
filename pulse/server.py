@@ -926,7 +926,7 @@ class LiveHub:
             "type": "viewers", "live_id": live_id, "room_id": room_id,
             "viewers": [_viewer_public(r, r.get("viewer_key") in online,
                                        online.get(r.get("viewer_key"), 0)) for r in rows],
-            "tabs": self.audience_tabs.get(live_id) or {},
+            "tabs": self._tabs_with_snapshot(live_id, rows) or {},
             "kpi": {
                 "viewers": self.store.room_viewer_count(room_id),
                 "listed": len(rows),
