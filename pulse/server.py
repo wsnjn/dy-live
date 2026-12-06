@@ -1187,6 +1187,28 @@ async def ws_handler(hub, ws):
                 await hub._send(ws, json.dumps({"type": "im_conversations",
                     "rows": hub.store.list_conversations(),
                     "ts": time.time()}, ensure_ascii=False))
+            elif t == "im_refresh":
+                try:
+                    import hashlib
+                    from pulse.im_bridge import ImBridge
+                    rows_raw = await asyncio.to_thread(ImBridge().list_conversations)
+                    now = int(time.time())
+                    rows = []
+                    # 抖音列表本身按最近活跃排序，用序号当时间（越靠前越新）保住这个顺序
+                    for idx, r in enumerate(rows_raw):
+                        key = hashlib.md5((r.get("avatar") or r.get("name") or "").encode()).hexdigest()[:16]
+                        rows.append({"cid": "im:" + key, "name": r.get("name") or "",
+                                     "last_msg": r.get("last_msg") or "",
+                                     "ts": now - idx, "avatar": r.get("avatar") or ""})
+                    hub.store.import_conversations(rows)
+                    await hub._send(ws, json.dumps({"type": "im_conversations",
+                        "imported": len(rows), "rows": hub.store.list_conversations(),
+                        "refreshed": True, "ts": time.time()}, ensure_ascii=False))
+                except Exception as exc:  # noqa: BLE001
+                    await hub._send(ws, json.dumps({"type": "im_conversations",
+                        "imported": 0, "rows": hub.store.list_conversations(),
+                        "error": f"{type(exc).__name__}: {exc}"[:160],
+                        "ts": time.time()}, ensure_ascii=False))
             elif t == "im_open":
                 name = str(msg.get("name") or "").strip()
                 try:

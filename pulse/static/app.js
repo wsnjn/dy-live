@@ -1285,6 +1285,11 @@ function switchPanel(name) {
   if (name === "im") {
     send({ type: "im_conversations" });
     send({ type: "im_history" });
+    // 顺手让浏览器抓一遍最新的会话列表（含最新一条消息和时间）
+    if (Date.now() - (State._imRefreshTs || 0) > 30000) {
+      State._imRefreshTs = Date.now();
+      send({ type: "im_refresh" });
+    }
   }
 }
 function initNav() {
