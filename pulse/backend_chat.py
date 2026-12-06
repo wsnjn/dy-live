@@ -78,22 +78,40 @@ def room_meta():
 
 
 def audience():
-    """解析「在线观众」区的人：昵称 + 粉丝团 + 消费音浪。"""
+    """解析「在线观众」区：昵称 / 消费等级 / 粉丝团 / 观看时长 / 音浪（DOM 提取）。"""
     click_tab("在线观众", 2500)
-    txt = _eval("document.body.innerText || ''") or ""
-    start = txt.find("高等级在线")
-    seg = txt[start:start + 1200] if start >= 0 else txt
-    flat = " / ".join(x.strip() for x in seg.split("\n") if x.strip())
-    rows = []
-    for m in ROW_RE.finditer(flat):
-        name = (m.group("name") or "").strip()
-        if not name or name in ("自动刷新", "高等级在线", "虚位以待") or "：" in name:
-            continue
-        rows.append({"rank": int(m.group("rank")), "name": name,
-                     "club": (m.group("club") or "").strip(),
-                     "watched": m.group("time"),
-                     "value": int(str(m.group("val")).replace(",", ""))})
-    return rows
+    js = r"""
+    (() => {
+      const items = [...document.querySelectorAll('[class*="audienceItem"]')];
+      const out = items.map(el => {
+        const q = (sel) => el.querySelector(sel);
+        const t = (n) => n ? (n.textContent || '').trim() : '';
+        const name = t(q('[class*="nickName"]'));
+        if (!name) return null;
+        const lvlImg = q('[class*="level-"]') || q('img[src*="user_grade_level"]');
+        const m = lvlImg ? (lvlImg.getAttribute('src') || '').match(/level_v1_(\d+)/) : null;
+        const club = t(q('[class*="ninePoint"]'));
+        const avatar = q('img[src*="aweme-avatar"]');
+        const nums = [...el.querySelectorAll('[class*="standard-components-format"]')].map(n => t(n));
+        const times = [...el.querySelectorAll('span')].map(n => t(n)).filter(s => /^\d{2}:\d{2}:\d{2}$/.test(s));
+        return {
+          rank: parseInt(t(q('[class*="rank"]')) || '0', 10) || 0,
+          name: name,
+          level: m ? parseInt(m[1], 10) : 0,
+          club: club,
+          avatar: avatar ? avatar.getAttribute('src') : '',
+          watched: times[0] || '',
+          value: nums.length ? (parseInt(nums[nums.length - 1].replace(/,/g, ''), 10) || 0) : 0
+        };
+      }).filter(Boolean);
+      return JSON.stringify(out);
+    })()
+    """
+    raw = _eval(js) or "[]"
+    try:
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 if __name__ == "__main__":
