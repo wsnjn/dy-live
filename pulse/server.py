@@ -188,6 +188,46 @@ class LiveHub:
         self._enqueue({"type": "risk", "ok": False, "message": message, "ts": time.time()})
 
     # ---------------- 身份回填 ----------------
+    def start_watcher(self):
+        """主播巡检：名单里谁开播就自动开标签监听，下播自动停。"""
+        if getattr(self, "_watcher_started", False):
+            return
+        self._watcher_started = True
+
+        def loop():
+            from pulse import anchors
+            while True:
+                try:
+                    data = anchors.patrol()
+                    del data  # patrol 已把最新状态写回名单文件
+                    import json as _json
+                    from pathlib import Path as _Path
+                    listing = _json.loads(
+                        (_Path(__file__).resolve().parent.parent / "datas" / "anchors.json")
+                        .read_text(encoding="utf-8")).get("anchors") or []
+                    for a in listing:
+                        room_id = str(a.get("room_id") or "")
+                        name = a.get("name") or "主播"
+                        live = bool(a.get("live_status"))
+                        if live and room_id:
+                            if room_id in self.room_ids.values():
+                                continue
+                            lid = str(a.get("web_rid") or room_id)
+                            print(f"[watch] {name} 开播 → 自动监听 {room_id}")
+                            self.start(lid, room_id=room_id, keep_others=True,
+                                       meta={"title": name, "anchor_name": name})
+                        elif not live and room_id:
+                            for lid, rid in list(self.room_ids.items()):
+                                if rid == room_id and lid in self.lives:
+                                    print(f"[watch] {name} 下播 → 停止监听")
+                                    self.stop(lid)
+                except Exception as exc:  # noqa: BLE001
+                    print("[watch] 巡检失败:", exc)
+                time.sleep(60)
+
+        import threading as _th
+        _th.Thread(target=loop, daemon=True).start()
+
     def start_backfill(self):
         """把库里「有 sec_uid 但没解析过」的观众排进解析队列。
 
@@ -1498,6 +1538,7 @@ def main():
         threading.Thread(target=hub.probe_auth, daemon=True).start()
         # 身份回填：库里 6.7k 条「有 sec_uid 但没解析过」的观众，后台慢慢补成真名
         hub.start_backfill()
+        hub.start_watcher()
     else:
         print("  未检测到 DY_COOKIES —— 页面为空态（无数据）。")
         print("  配置 .env 的 DY_COOKIES 后重启即可监听直播间、收发私信、采集数据。")
