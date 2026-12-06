@@ -150,11 +150,55 @@ def sync_to_store(room_id):
     return n
 
 
+def hydrate(limit=10):
+    """把后台实名观众补成完整档案：按昵称搜索主页 → 写 uid/sec_uid。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from pulse.store import Store
+    from utils.common_util import init
+    from dy_apis.douyin_api import DouyinAPI
+
+    auth, _ = init()
+    st = Store()
+    con = st._conn
+    rows = con.execute(
+        "select viewer_key, nickname from viewers "
+        "where identity_source='backend' and ifnull(sec_uid,'')='' limit ?",
+        (int(limit),)).fetchall()
+    done = 0
+    for key, nick in rows:
+        try:
+            hits = DouyinAPI.search_some_user(auth, nick, 5) or []
+        except Exception as exc:  # noqa: BLE001
+            print("  搜索失败", nick, str(exc)[:60])
+            continue
+        if not hits:
+            print("  没搜到", nick)
+            continue
+        u = hits[0] if isinstance(hits[0], dict) else {}
+        user = u.get("user") or u
+        sec = user.get("sec_uid") or ""
+        uid = str(user.get("uid") or "")
+        real = user.get("nickname") or nick
+        if not sec:
+            print("  命中但无 sec_uid:", nick)
+            continue
+        con.execute("update viewers set sec_uid=?, uid=?, real_nickname=?, "
+                    "follower_count=? where viewer_key=?",
+                    (sec, uid, real, int(user.get("follower_count") or -1), key))
+        con.commit()
+        done += 1
+        print(f"  补齐 {nick} → {real}（uid {uid[:8]}…）")
+    st.close()
+    return done
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--chat", action="store_true", help="只读聊天区")
     ap.add_argument("--sync", action="store_true", help="写入 Pulse 库")
+    ap.add_argument("--hydrate", action="store_true", help="按昵称补主页")
     ap.add_argument("--room", default="", help="内部 room_id")
     a = ap.parse_args()
     meta = room_meta()
