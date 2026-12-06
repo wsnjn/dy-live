@@ -94,6 +94,14 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_room ON events(room_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_viewer ON events(viewer_key, id);
 
+CREATE TABLE IF NOT EXISTS im_conversations (
+    cid        TEXT PRIMARY KEY,
+    name       TEXT DEFAULT '',
+    last_msg   TEXT DEFAULT '',
+    ts         INTEGER DEFAULT 0,
+    avatar     TEXT DEFAULT '',
+    raw        TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS im_messages (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     conversation_id TEXT DEFAULT '',
@@ -803,6 +811,35 @@ class Store:
         with self._lock:
             row = self._conn.execute("SELECT * FROM rooms WHERE room_id=?", (room_id,)).fetchone()
         return dict(row) if row else None
+
+    def import_conversations(self, rows):
+        """导入会话列表（从浏览器页面导出的 JSON），按 cid 覆盖更新。"""
+        n = 0
+        with self._lock:
+            for r in rows or []:
+                if not isinstance(r, dict):
+                    continue
+                cid = str(r.get("cid") or r.get("conversation_id") or r.get("name") or "").strip()
+                if not cid:
+                    continue
+                self._conn.execute(
+                    "insert into im_conversations (cid, name, last_msg, ts, avatar, raw)"
+                    " values (?,?,?,?,?,?) on conflict(cid) do update set"
+                    " name=excluded.name, last_msg=excluded.last_msg, ts=excluded.ts,"
+                    " avatar=excluded.avatar, raw=excluded.raw",
+                    (cid, str(r.get("name") or "")[:80], str(r.get("last_msg") or "")[:300],
+                     int(r.get("ts") or 0), str(r.get("avatar") or "")[:300],
+                     json.dumps(r, ensure_ascii=False)[:2000]))
+                n += 1
+            self._conn.commit()
+        return n
+
+    def list_conversations(self, limit=200):
+        with self._lock:
+            rows = self._conn.execute(
+                "select cid, name, last_msg, ts, avatar from im_conversations"
+                " order by ts desc limit ?", (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
 
     def save_im_message(self, data):
         """私信落到库里：私信面板关掉/刷新后还能看到历史。"""

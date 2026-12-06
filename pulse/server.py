@@ -1178,6 +1178,15 @@ async def ws_handler(hub, ws):
                 hub.resolve(msg.get("viewer_key") or "")
             elif t == "export":
                 hub.export_identity()
+            elif t == "im_import_conversations":
+                n = hub.store.import_conversations(msg.get("rows") or [])
+                await hub._send(ws, json.dumps({"type": "im_conversations",
+                    "imported": n, "rows": hub.store.list_conversations(),
+                    "ts": time.time()}, ensure_ascii=False))
+            elif t == "im_conversations":
+                await hub._send(ws, json.dumps({"type": "im_conversations",
+                    "rows": hub.store.list_conversations(),
+                    "ts": time.time()}, ensure_ascii=False))
             elif t == "im_history":
                 await hub._send(ws, json.dumps({"type": "im_history",
                                                "messages": hub.store.im_history(int(msg.get("limit") or 200)),

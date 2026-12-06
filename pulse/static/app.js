@@ -1183,6 +1183,8 @@ function handleServerMsg(m) {
     renderCrawlResult(m);
   } else if (m.type === "im_msg") {
     renderImMessage(m);
+  } else if (m.type === "im_conversations") {
+    renderImConversations(m);
   } else if (m.type === "im_history") {
     renderImHistory(m);
   } else if (m.type === "im_status") {
@@ -1680,6 +1682,25 @@ function renderImMessage(msg) {
   box.scrollTop = box.scrollHeight;
 }
 
+// 会话列表（从浏览器页面导入的）
+function renderImConversations(msg) {
+  const box = $("imConvList");
+  if (!box) return;
+  const rows = (msg && msg.rows) || [];
+  if (!rows.length) {
+    box.innerHTML = '<div class="queue-placeholder">还没有会话列表。' +
+      '在抖音私信页按 F12 打开控制台，粘贴我给你的导出脚本，就能把会话列表导进来。</div>';
+    return;
+  }
+  box.innerHTML = rows.map(r => {
+    const t = r.ts ? timeStr(r.ts * 1000) : "";
+    return `<div class="im-conv-row" data-cid="${esc(r.cid || "")}">` +
+      `<span class="im-conv-name">${esc(r.name || r.cid || "")}</span>` +
+      `<span class="im-conv-time">${esc(t)}</span>` +
+      `<span class="im-conv-msg">${esc(r.last_msg || "")}</span></div>`;
+  }).join("");
+}
+
 // 私信历史（服务端落库的，刷新页面也不丢）
 function renderImHistory(msg) {
   const box = $("imList");
@@ -1714,6 +1735,8 @@ function initImPanel() {
   $("imStartBtn").addEventListener("click", () => { send({ type: "im_start" }); });
   // 进面板先显示已入库的私信（刷新页面也不丢）
   send({ type: "im_history" });
+  // 以及导入过的会话列表
+  send({ type: "im_conversations" });
   $("imStopBtn").addEventListener("click", () => { send({ type: "im_stop" }); });
   $("imSendBtn").addEventListener("click", () => {
     const to = $("imTo").value.trim();
