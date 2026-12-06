@@ -359,3 +359,39 @@ button.primary {
 .empty-ico {
   opacity: .5;
 }
+
+/* ---------- 长提示自适应：灵动岛提示条 + toast 不再被截断 ---------- */
+/* 原来 .island-shell.alert 固定 470px、.island-alert 又是 nowrap，
+   长消息（如「当前不在直播状态（room_status=4）」）会被右侧按钮盖住。 */
+.island-shell.alert {
+  width: auto !important;
+  min-width: 320px;
+  max-width: min(1100px, calc(100vw - 72px));
+  height: auto !important;
+  min-height: 52px;
+  padding: 10px 20px !important;
+  border-radius: 26px;
+}
+
+.island-alert {
+  white-space: normal !important;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+}
+
+.alert-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+  max-width: 100%;
+}
+
+/* toast 同理：长消息换行，不撑破屏幕 */
+#toast {
+  max-width: min(900px, 90vw) !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  text-align: center;
+}
