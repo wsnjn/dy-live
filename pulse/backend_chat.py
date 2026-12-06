@@ -1,0 +1,115 @@
+# -*- coding: utf-8 -*-
+"""后台（union.bytedance.com live_flow）观众/聊天抓取：把实名和音浪读出来。
+
+后台聊天区显示的是真实昵称（平台给公会的视图），比直播间前端脱敏友好。
+本模块用 CDP 直接把这块文本解析成结构化数据。
+
+跑：
+    python -m pulse.backend_chat
+    python -m pulse.backend_chat --json
+"""
+import argparse
+import json
+import re
+import urllib.request
+
+import websocket
+
+CDP = "http://127.0.0.1:9222"
+TAB_HINT = "union.bytedance.com"
+
+# 观众行：序号 / 昵称 / [粉丝团] / 00:00:00 / 数值
+ROW_RE = re.compile(
+    r"(?P<rank>\d{1,3})\s*/\s*(?P<name>[^/]{1,20}?)\s*/\s*"
+    r"(?:(?P<club>[^/]{1,12})\s*/\s*)?"
+    r"(?P<time>\d{2}:\d{2}:\d{2})\s*/\s*(?P<val>[\d,]+)")
+
+
+def _eval(js, await_promise=False, timeout=30000):
+    with urllib.request.urlopen(CDP + "/json/list", timeout=6) as r:
+        tabs = [t for t in json.loads(r.read().decode())
+                if TAB_HINT in (t.get("url") or "")]
+    if not tabs:
+        raise RuntimeError("没找到运营后台标签页（先在调试浏览器里打开它）")
+    ws = websocket.create_connection(tabs[0]["webSocketDebuggerUrl"],
+                                     timeout=40, suppress_origin=True)
+    try:
+        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                            "params": {"expression": js, "returnByValue": True,
+                                       "awaitPromise": await_promise,
+                                       "timeout": timeout}}))
+        while True:
+            m = json.loads(ws.recv())
+            if m.get("id") == 1:
+                return ((m.get("result") or {}).get("result") or {}).get("value")
+    finally:
+        ws.close()
+
+
+def click_tab(name, wait_ms=2500):
+    js = """
+    (async () => {
+      const want = %s;
+      const all = [...document.querySelectorAll('*')].filter(e => e.children.length === 0
+          && (e.textContent || '').trim() === want);
+      if (!all.length) return 'NO_TAB';
+      const el = all[0].closest('div,span,button,li') || all[0];
+      for (const ev of ['pointerdown','mousedown','pointerup','mouseup','click'])
+        el.dispatchEvent(new MouseEvent(ev, {bubbles:true, cancelable:true, view:window, button:0}));
+      await new Promise(r => setTimeout(r, %d));
+      return 'OK';
+    })()
+    """ % (json.dumps(name), int(wait_ms))
+    return _eval(js, await_promise=True)
+
+
+def room_meta():
+    txt = _eval("document.body.innerText || ''") or ""
+    flat = txt.replace("\n", " | ")
+    m_name = re.search(r"([^|]{2,20})\s*\|\s*已开播\s*(\d{2}:\d{2}:\d{2})", flat)
+    m_yin = re.search(r"(\d+)\s*\|\s*获得音浪", flat)
+    m_gift = re.search(r"(\d+)\s*\|\s*送礼人数", flat)
+    return {
+        "anchor": (m_name.group(1).strip() if m_name else ""),
+        "live_for": (m_name.group(2) if m_name else ""),
+        "yinlang": int(m_yin.group(1)) if m_yin else 0,
+        "gifters": int(m_gift.group(1)) if m_gift else 0,
+    }
+
+
+def audience():
+    """解析「在线观众」区的人：昵称 + 粉丝团 + 消费音浪。"""
+    click_tab("在线观众", 2500)
+    txt = _eval("document.body.innerText || ''") or ""
+    start = txt.find("高等级在线")
+    seg = txt[start:start + 1200] if start >= 0 else txt
+    flat = " / ".join(x.strip() for x in seg.split("\n") if x.strip())
+    rows = []
+    for m in ROW_RE.finditer(flat):
+        name = (m.group("name") or "").strip()
+        if not name or name in ("自动刷新", "高等级在线", "虚位以待") or "：" in name:
+            continue
+        rows.append({"rank": int(m.group("rank")), "name": name,
+                     "club": (m.group("club") or "").strip(),
+                     "watched": m.group("time"),
+                     "value": int(str(m.group("val")).replace(",", ""))})
+    return rows
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--chat", action="store_true", help="只读聊天区")
+    a = ap.parse_args()
+    meta = room_meta()
+    rows = audience()
+    data = {"meta": meta, "audience": rows}
+    if a.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"主播：{meta['anchor']}（已播 {meta['live_for']}）"
+              f"｜音浪 {meta['yinlang']}｜送礼人数 {meta['gifters']}")
+        print(f"在线观众（后台实名视图）{len(rows)} 人：")
+        for r in rows:
+            print(f"  #{r['rank']} {r['name']} {('[' + r['club'] + ']') if r['club'] else ''} "
+                  f"{r['watched']} 音浪 {r['value']}")
