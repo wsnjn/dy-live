@@ -601,3 +601,17 @@ body.warm {
   color: #7c3aed; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 999px;
   vertical-align: middle;
 }
+
+/* ---------- 主播名单与标签 ---------- */
+.anchor-card { border: 1px solid #eef0f3; border-radius: 10px; padding: 10px 12px; background: #fff; }
+.anchor-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.anchor-title { font-size: 13px; font-weight: 600; color: #1f2937; }
+.anchor-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.an-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 0; border-top: 1px dashed #f1f3f5; }
+.an-name { font-size: 13px; color: #1f2937; font-weight: 500; min-width: 90px; }
+.an-live { font-size: 11px; color: #16a34a; }
+.an-off { font-size: 11px; color: #9ca3af; }
+.an-tag { padding: 2px 8px; font-size: 11px; border-radius: 999px; border: 1px solid #e5e7eb;
+         background: #fafbfc; color: #6b7280; cursor: pointer; }
+.an-tag:hover { border-color: #c7d2fe; color: #1d4ed8; }
+.an-tag.on { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }

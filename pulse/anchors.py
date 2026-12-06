@@ -71,6 +71,7 @@ def resolve(url):
         "room_id": str(u.get("room_id") or ""),
         "live_status": int(u.get("live_status") or 0),
         "url": url,
+        "tags": [],
         "checked_at": int(time.time()),
     }
 
@@ -87,6 +88,32 @@ def add(url):
         data["anchors"].append(item)
     _save(data)
     return item
+
+
+TAG_CHOICES = ["自有主播", "重点关心", "测试线索", "外部同行"]
+
+
+def set_tags(target, tags):
+    """给主播打标签：target 可以是 uid / 名字片段 / 完整 url。"""
+    data = _load()
+    tags = [t for t in tags if t]
+    hit = 0
+    for a in data.get("anchors") or []:
+        url = str(a.get("url") or "")
+        name = str(a.get("name") or "")
+        uid = str(a.get("uid") or "")
+        rid = str(a.get("web_rid") or "")
+        if target and (target == uid or target == name or target == url
+                       or target in url or target in name or (rid and target == rid)):
+            a["tags"] = tags
+            hit += 1
+    if hit:
+        _save(data)
+    return hit
+
+
+def list_anchors():
+    return _load().get("anchors") or []
 
 
 def patrol():
@@ -113,17 +140,24 @@ if __name__ == "__main__":
     sub = ap.add_subparsers(dest="cmd", required=True)
     p1 = sub.add_parser("add"); p1.add_argument("url")
     sub.add_parser("list")
+    p2 = sub.add_parser("tag")
+    p2.add_argument("target")
+    p2.add_argument("tags", nargs="*")
     sub.add_parser("patrol")
     a = ap.parse_args()
     if a.cmd == "add":
         it = add(a.url)
         print("已加入名单：", it)
+    elif a.cmd == "tag":
+        n = set_tags(a.target, a.tags)
+        print(f"已更新 {n} 个主播的标签 → {a.tags}")
     elif a.cmd == "list":
         d = _load()
         print(f"主播名单 {len(d['anchors'])} 个：")
         for x in d["anchors"]:
             state = "直播中" if x.get("live_status") else "未开播"
-            print(f"  {x.get('name')} / uid {x.get('uid')} / {state} / room {x.get('room_id') or '-'}")
+            tags = " ".join(x.get("tags") or []) or "-"
+            print(f"  {x.get('name')} / uid {x.get('uid')} / {state} / room {x.get('room_id') or '-'} / 标签 {tags}")
     else:
         rows = patrol()
         for name, live, room in rows:

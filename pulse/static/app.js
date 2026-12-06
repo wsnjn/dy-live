@@ -1191,6 +1191,8 @@ function handleServerMsg(m) {
   } else if (m.type === "aggregate") {
     if (m.stats) State.stats = m.stats;
     renderAggregate(m);
+  } else if (m.type === "anchors_list") {
+    renderAnchors(m);
   } else if (m.type === "rooms_history") {
     roomsHistory = m.rooms || [];
     renderRoomsHistory();
@@ -1309,7 +1311,7 @@ function switchPanel(name) {
   document.querySelectorAll(".panel").forEach(p => p.hidden = (p.id !== "panel-" + name));
   document.querySelectorAll(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.panel === name));
   // 进「房间记录」页时顺手拉一次最新列表
-  if (name === "history") requestRoomsHistory();
+  if (name === "history") { requestRoomsHistory(); send({ type: "anchors_list" }); }
   // 进「私信」页时拉会话列表 + 已落库的私信（init 时 WS 可能还没连上，那时发会丢）
   if (name === "im") {
     send({ type: "im_conversations" });
@@ -1759,6 +1761,40 @@ function sendImText() {
   input.value = "";
 }
 
+let anchorChoices = ["自有主播", "重点关心", "测试线索", "外部同行"];
+function renderAnchors(msg) {
+  if (msg && msg.choices) anchorChoices = msg.choices;
+  const box = $("anchorList");
+  if (!box) return;
+  const rows = (msg && msg.anchors) || [];
+  if (!rows.length) {
+    box.innerHTML = '<div class="queue-placeholder">还没有主播。把主页链接贴给我，或在这里添加。</div>';
+    return;
+  }
+  box.innerHTML = rows.map(x => {
+    const live = x.live_status ? '<span class="an-live">● 在播</span>' : '<span class="an-off">未播</span>';
+    const tags = anchorChoices.map(c => {
+      const on = (x.tags || []).includes(c);
+      return `<button class="an-tag ${on ? "on" : ""}" data-uid="${esc(x.uid || "")}" data-tag="${esc(c)}">${esc(c)}</button>`;
+    }).join("");
+    return `<div class="an-row"><span class="an-name">${esc(x.name || x.uid || "")}</span>${live}${tags}</div>`;
+  }).join("");
+}
+function initAnchorEvents() {
+  const box = $("anchorList");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const btn = e.target.closest("button.an-tag");
+    if (!btn) return;
+    const row = btn.closest(".an-row");
+    const uid = btn.dataset.uid;
+    const tag = btn.dataset.tag;
+    const tags = [...row.querySelectorAll("button.an-tag.on")].map(b => b.dataset.tag);
+    const next = tags.includes(tag) ? tags.filter(t => t !== tag) : tags.concat(tag);
+    send({ type: "anchor_tag", target: uid, tags: next });
+  });
+}
+
 // 会话列表（从浏览器页面导入的）
 function renderImConversations(msg) {
   const box = $("imConvList");
@@ -1895,6 +1931,7 @@ function init() {
   initImPanel();
   initImThreadEvents();
   initIdentity();
+  initAnchorEvents();
   initRoomsHistory();
   initQuickOpen();
   $("trendLegend").innerHTML =

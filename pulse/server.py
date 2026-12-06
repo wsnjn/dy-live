@@ -1405,6 +1405,30 @@ async def ws_handler(hub, ws):
                 await hub._send(ws, json.dumps({"type": "im_history",
                                                "messages": hub.store.im_history(int(msg.get("limit") or 200)),
                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "anchors_list":
+                from pulse import anchors as _anchors
+                await hub._send(ws, json.dumps({
+                    "type": "anchors_list",
+                    "anchors": _anchors.list_anchors(),
+                    "choices": _anchors.TAG_CHOICES,
+                    "ts": time.time()}, ensure_ascii=False))
+            elif t == "anchor_tag":
+                from pulse import anchors as _anchors
+                n = _anchors.set_tags(str(msg.get("target") or ""),
+                                      list(msg.get("tags") or []))
+                await hub._send(ws, json.dumps({
+                    "type": "anchors_list", "updated": n,
+                    "anchors": _anchors.list_anchors(),
+                    "choices": _anchors.TAG_CHOICES,
+                    "ts": time.time()}, ensure_ascii=False))
+            elif t == "anchor_add":
+                from pulse import anchors as _anchors
+                item = _anchors.add(str(msg.get("url") or ""))
+                await hub._send(ws, json.dumps({
+                    "type": "anchors_list", "added": bool(item),
+                    "anchors": _anchors.list_anchors(),
+                    "choices": _anchors.TAG_CHOICES,
+                    "ts": time.time()}, ensure_ascii=False))
             elif t == "aggregate":
                 await hub._send(ws, json.dumps({
                     "type": "aggregate",
