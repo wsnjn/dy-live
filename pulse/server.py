@@ -129,7 +129,8 @@ class LiveHub:
         self.store = store or Store()
         self.rules_cfg = rules.load_config()
         self.viewer_push_ts = {}
-        self.online = {}          # live_id -> {viewer_key: 在线排序}（来自平台在线观众列表）
+        self.online = {}
+        self.like_totals = {}          # live_id -> {viewer_key: 在线排序}（来自平台在线观众列表）
         self.audience_tabs = {}   # live_id -> {"contrib1000": {...}, "high_level": {...}}
         self._anon_warned = set()  # live_id 提示过"全房匿名"
         self._last_detail_resolve = 0.0
@@ -649,7 +650,7 @@ class LiveHub:
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,
                 "diamond": summary.get("gift_diamond") or 0,
-                "like_total": int((self.lives.get(live_id) or {}).get("like_total") or 0),
+                "like_total": int((self.like_totals.get(live_id) or 0)),
             },
         })
 
@@ -659,10 +660,8 @@ class LiveHub:
         total = int((ev or {}).get("total") or 0)
         if total <= 0:
             return
-        room = self.lives.get(live_id) or {}
-        if total > int(room.get("like_total") or 0):
-            room["like_total"] = total
-            self.lives[live_id] = room
+        if total > int(self.like_totals.get(live_id) or 0):
+            self.like_totals[live_id] = total
 
     def _hunt_leak(self, live_id, room_id, web_rid, anchor_uid, anchor_sec):
         """匿名房间里试几组参数，看平台这次是否放行 sec_uid。
@@ -878,7 +877,7 @@ class LiveHub:
                 "chat": summary.get("chat_count") or 0,
                 "gift": summary.get("gift_count") or 0,
                 "diamond": summary.get("gift_diamond") or 0,
-                "like_total": int((self.lives.get(live_id) or {}).get("like_total") or 0),
+                "like_total": int(self.like_totals.get(live_id) or 0),
             },
             "ts": time.time(),
         }, ensure_ascii=False))
