@@ -134,7 +134,11 @@ class LiveHub:
         # 身份解析：用同一个直播 Auth 查主页
         self.resolver = identity.IdentityResolver(
             self.store, auth_getter=lambda: self.main_auth or self.auth,
-            on_identity=self.on_identity, on_risk=self.push_risk)
+            on_identity=self.on_identity, on_risk=self.push_risk,
+            # 撞过 bdturing 人机验证后要更慢：默认 1.2s/30 每分钟，
+            # 可用环境变量降到 2.5s/18 每分钟，避免风控升级。
+            min_interval=float(os.getenv("PULSE_RESOLVE_INTERVAL", "1.2")),
+            per_minute=int(os.getenv("PULSE_RESOLVE_PER_MINUTE", "30")))
         # 私信（IM）状态
         self.im = None
         self.im_thread = None
