@@ -371,6 +371,7 @@ function renderKPI(room) {
   $("imsRate").textContent = ratePerMin(room);
   $("imsOnline").textContent = online || "--";
   $("imsGift").textContent = k.gift || room.counters.gift;
+  renderKpiLike((room && room.kpi) || {});
 }
 
 // ---------------- 场上人名单（以服务端库里的人为准） ----------------
