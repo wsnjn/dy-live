@@ -576,3 +576,18 @@ body.warm {
 .im-compose .glass-input { flex: 1; }
 .im-conv-row { cursor: pointer; }
 .im-conv-row:hover { background: #eef2ff; }
+
+
+/* ---------- 私信面板：左右两栏 ---------- */
+.im-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 12px; align-items: start; }
+.im-side { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 8px; }
+.im-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.im-conv-card { display: flex; flex-direction: column; }
+.im-conv-card .im-conv-list { max-height: calc(100vh - 300px); overflow-y: auto; margin-bottom: 0; }
+.im-thread-card { display: flex; flex-direction: column; }
+.im-thread { min-height: 320px; max-height: calc(100vh - 380px); }
+.im-thread-head { border-top: none; margin-top: 0; }
+@media (max-width: 1000px) {
+  .im-layout { grid-template-columns: 1fr; }
+  .im-side { position: static; }
+}

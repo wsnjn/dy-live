@@ -300,35 +300,44 @@
 
       <!-- 私信（新增） -->
       <section class="panel" id="panel-im" hidden>
-        <div class="card glass im-connect-card">
-          <div class="card-title">私信连接 <span class="card-sub">WebSocket 实时收发</span></div>
-          <div class="rp-row">
-            <button class="primary-btn" id="imStartBtn">▶ 连接私信</button>
-            <button class="ghost-btn" id="imStopBtn">■ 断开</button>
-          </div>
-          <div class="rp-status"><span class="status-dot sm" id="imStatusLight"></span><span id="imStatusText">未连接</span></div>
-        </div>
-        <div class="card glass im-send-card">
-          <div class="card-title">发送私信 <span class="card-sub">对方数字 uid 或主页链接</span></div>
-          <div class="crawl-form">
-            <input id="imTo" class="glass-input" type="text" placeholder="对方 uid / 主页链接">
-            <input id="imContent" class="glass-input" type="text" placeholder="消息内容">
-            <button class="primary-btn" id="imSendBtn">发送</button>
-          </div>
-          <div class="im-send-status" id="imSendStatus"></div>
-        </div>
-        <div class="card glass im-chat-card">
-          <div class="card-title">收到消息 <span class="card-sub">LIVE</span>
-            <button class="chip" id="imClear">🗑 清空</button>
-          </div>
-          <div class="im-conv-list" id="imConvList"></div>
-            <div class="im-thread-head" id="imThreadHead">选一个会话开始聊天</div>
-            <div class="im-thread" id="imThread"></div>
-            <div class="im-compose">
-              <input id="imText" class="glass-input" type="text" placeholder="输入消息，回车发送">
-              <button class="primary-btn" id="imTextSend">发送</button>
+        <div class="im-layout">
+          <aside class="im-side">
+            <div class="card glass im-connect-card">
+              <div class="card-title">私信连接 <span class="card-sub">浏览器桥接</span></div>
+              <div class="rp-row">
+                <button class="primary-btn" id="imStartBtn">▶ 连接私信</button>
+                <button class="ghost-btn" id="imStopBtn">■ 断开</button>
+              </div>
+              <div class="rp-status"><span class="status-dot sm" id="imStatusLight"></span><span id="imStatusText">未连接</span></div>
             </div>
-            <div class="im-list" id="imList"></div>
+            <div class="card glass im-conv-card">
+              <div class="card-title">会话列表 <span class="card-sub">点一下看聊天记录</span></div>
+              <div class="im-conv-list" id="imConvList"></div>
+            </div>
+          </aside>
+          <div class="im-main">
+            <div class="card glass im-thread-card">
+              <div class="card-title" id="imThreadHead">选一个会话开始聊天</div>
+              <div class="im-thread" id="imThread"></div>
+              <div class="im-compose">
+                <input id="imText" class="glass-input" type="text" placeholder="输入消息，回车发送">
+                <button class="primary-btn" id="imTextSend">发送</button>
+              </div>
+            </div>
+            <div class="card glass im-send-card">
+              <div class="card-title">按 uid 发私信 <span class="card-sub">对方数字 uid 或主页链接</span></div>
+              <div class="crawl-form">
+                <input id="imTo" class="glass-input" type="text" placeholder="对方 uid / 主页链接">
+                <input id="imContent" class="glass-input" type="text" placeholder="消息内容">
+                <button class="primary-btn" id="imSendBtn">发送</button>
+              </div>
+              <div class="im-send-status" id="imSendStatus"></div>
+            </div>
+            <div class="card glass" id="imLegacyCard" style="display:none">
+              <div class="im-list" id="imList"></div>
+              <button class="chip" id="imClear">🗑 清空</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
