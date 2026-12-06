@@ -591,3 +591,6 @@ body.warm {
   .im-layout { grid-template-columns: 1fr; }
   .im-side { position: static; }
 }
+
+/* ---------- 榜单元真实头像 ---------- */
+.avatar-img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }

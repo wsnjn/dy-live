@@ -11,6 +11,7 @@
     2. IdentityResolver：sec_uid → 主页资料（限速 + 缓存 + 失败退避）
     3. parse_*_rank：把榜单接口的 user 变成 viewer，补消费等级/粉丝团/榜单名次
 """
+import heapq
 import json
 import queue
 import threading
@@ -22,9 +23,11 @@ from utils.user_util import (  # noqa: E402
 )
 
 # 榜单/主页请求的默认限速：抖音接口对高频请求敏感，这里保守一点。
-DEFAULT_MIN_INTERVAL = 0.8
-DEFAULT_PER_MINUTE = 60
+# 实测：被 bdturing 人机验证挡过一次之后，保守参数更稳（1.2s/次，30 次/分）。
+DEFAULT_MIN_INTERVAL = 1.2
+DEFAULT_PER_MINUTE = 30
 FAIL_RETRY_SECONDS = 1800
+RISK_COOLDOWN = 600        # 撞上人机验证后静默 10 分钟
 
 is_masked = is_masked_user
 
@@ -121,6 +124,19 @@ def _badge_honor(user):
     return best
 
 
+
+
+def _avatar_url(user):
+    """取头像 URL（榜单返回 avatar_thumb.url_list[0]，匿名用户是 mosaic 马赛克图）。"""
+    for key in ("avatar_thumb", "avatar_medium", "avatar_larger"):
+        node = user.get(key) if isinstance(user, dict) else None
+        if isinstance(node, dict):
+            urls = node.get("url_list") or []
+            if urls:
+                return str(urls[0])
+    return ""
+
+
 def parse_audience_list(payload):
     """REST /webcast/ranklist/audience/ → **当前在线观众列表**。
 
@@ -145,6 +161,7 @@ def parse_audience_list(payload):
             "uid": "" if uid == ANON_UID else uid,
             "sec_uid": _s(user.get("sec_uid")),
             "webcast_uid": _s(user.get("webcast_uid")),
+            "avatar": _avatar_url(user),
             "nickname": _s(user.get("nickname")),
             "masked": uid == ANON_UID,
             "pay_grade_level": _pay_grade_level(user),
@@ -274,14 +291,20 @@ class IdentityResolver:
         * 失败的人 30 分钟内不再重试
     """
 
-    def __init__(self, store, auth_getter, on_identity=None,
+    def __init__(self, store, auth_getter, on_identity=None, on_risk=None,
                  min_interval=DEFAULT_MIN_INTERVAL, per_minute=DEFAULT_PER_MINUTE):
         self.store = store
         self.auth_getter = auth_getter      # 可调用对象，返回当前 Auth（可能为 None）
         self.on_identity = on_identity      # callable(viewer_key, identity dict)
+        self.on_risk = on_risk              # callable(message)：撞人机验证时通知前端
         self.min_interval = min_interval
         self.per_minute = per_minute
+        self.blocked_until = 0.0            # 撞风控后的静默期
+        self.blocked_reason = ""
+        self.profile_blocked_until = 0.0    # 主页接口单独被挡时，只用作品列表
         self._q = queue.Queue()
+        self._heap = []                     # 高优先级队列：(priority, seq, key, sec)
+        self._heap_seq = 0
         self._queued = set()
         self._failed = {}
         self._lock = threading.Lock()
@@ -292,9 +315,34 @@ class IdentityResolver:
         self.stats = {"queued": 0, "ok": 0, "fail": 0, "skipped": 0}
 
     # ---------- 入队 ----------
-    def consider(self, viewer):
-        """事件里遇到一个新观众时调用；只对有 sec_uid 且未解析的人入队。"""
-        if not viewer:
+    def _blocked(self):
+        return time.time() < self.blocked_until
+
+    def _note_risk(self, exc):
+        """撞上人机验证：静默 10 分钟，别再往里撞，免得风控升级。"""
+        if self._blocked():
+            return
+        self.blocked_until = time.time() + RISK_COOLDOWN
+        self.blocked_reason = (
+            "抖音要求人机验证（bdturing slide），身份查询已暂停 10 分钟。"
+            "请在已登录的浏览器里打开任意用户主页完成验证，然后点「重新解析」。")
+        print(f"[identity] 触发风控，暂停解析 10 分钟：{str(exc)[:120]}")
+        if self.on_risk:
+            try:
+                self.on_risk(self.blocked_reason)
+            except Exception:
+                pass
+
+    def consider(self, viewer, priority=3):
+        """把一个人排进解析队列。
+
+        priority 越小越先解析（实测需求：正在看的这场直播最重要）：
+            0 = 当前场次的 1000贡献用户 / 高等级用户
+            1 = 当前场次的在线观众列表
+            2 = 当前场次的弹幕/礼物/关注用户
+            3 = 历史回填（其它场次，闲时才做）
+        """
+        if not viewer or self._blocked():
             return
         key = viewer.get("viewer_key")
         sec = viewer.get("sec_uid")
@@ -302,10 +350,9 @@ class IdentityResolver:
         # 这种「昵称脱敏但有 sec_uid」的人必须照常解析，否则就永远认不出来。
         if not key or not sec:
             return
-        # 队列太长说明积压了：先清掉旧场次留下的排队，再把自己加进去。
-        # 否则新场次的人会排在几百个旧用户后面，界面上永远是"待解析"。
+        # 低优先队列积压太多时先丢旧的（通常都是历史回填），别让当前直播间排到几百人后面
         if self._q.qsize() >= 800:
-            self.clear_queue()
+            self._trim_low(400)
         with self._lock:
             if key in self._queued:
                 return
@@ -313,20 +360,52 @@ class IdentityResolver:
             if failed_at and time.time() - failed_at < FAIL_RETRY_SECONDS:
                 return
             self._queued.add(key)
-        self._q.put((key, sec))
+            if priority < 3:
+                self._heap_seq += 1
+                heapq.heappush(self._heap, (priority, self._heap_seq, key, sec))
+                self._q.put(None)          # 唤醒工作线程
+            else:
+                self._q.put((key, sec))
         self.stats["queued"] += 1
         self._ensure_thread()
+
+    def _pop_high(self):
+        with self._lock:
+            if self._heap:
+                _, _, key, sec = heapq.heappop(self._heap)
+                return key, sec
+        return None
+
+    def _trim_low(self, count):
+        """只丢低优先队列里的旧任务，保住当前直播间的排队位置。"""
+        dropped = 0
+        while dropped < count:
+            try:
+                item = self._q.get_nowait()
+            except queue.Empty:
+                break
+            if item is None:
+                continue
+            with self._lock:
+                self._queued.discard(item[0])
+            dropped += 1
+        if dropped:
+            print(f"[identity] 丢掉 {dropped} 个旧的低优先任务（给当前直播间让位）")
+        return dropped
 
     def clear_queue(self):
         """停止监听时清掉积压：下一场不用替上一场的人排队。"""
         dropped = 0
         while True:
             try:
-                self._q.get_nowait()
-                dropped += 1
+                item = self._q.get_nowait()
+                if item is not None:
+                    dropped += 1
             except queue.Empty:
                 break
         with self._lock:
+            dropped += len(self._heap)
+            self._heap = []
             self._queued.clear()
         if dropped:
             print(f"[identity] 清掉 {dropped} 个待解析（换场次）")
@@ -358,11 +437,19 @@ class IdentityResolver:
 
     def _loop(self):
         while not self._stop.is_set():
+            item = self._pop_high()
+            if item is None:
+                try:
+                    item = self._q.get(timeout=1.0)
+                except queue.Empty:
+                    continue
+                if item is None:          # 唤醒哨兵
+                    continue
+            key, sec = item
             try:
-                key, sec = self._q.get(timeout=1.0)
-            except queue.Empty:
-                continue
-            try:
+                if self._blocked():
+                    # 风控静默期：不要继续撞接口，等冷却或人工过验证
+                    continue
                 if self._already_resolved(key):
                     self.stats["skipped"] += 1
                     continue
@@ -398,15 +485,50 @@ class IdentityResolver:
         return bool(row and row.get("identity_source") == "profile" and row.get("real_nickname"))
 
     def fetch_profile(self, sec_uid):
+        """sec_uid → 主页资料。
+
+        实测（2026-12-03）：`/aweme/v1/web/user/profile/other/` 被 bdturing 人机验证
+        挡住时，**用户作品列表接口没被挡**，`aweme_list[].author` 里有真实昵称。
+        所以顺序反过来：先查作品列表（便宜且没被挡），拿不到再走主页接口；
+        主页接口单独被挡时只暂停它 30 分钟，不影响作品列表这条路继续认人。
+        """
         auth = self.auth_getter() if callable(self.auth_getter) else self.auth_getter
         if auth is None:
             return None
         from dy_apis.douyin_api import DouyinAPI
-        res = DouyinAPI.get_user_info(auth, "https://www.douyin.com/user/" + sec_uid) or {}
-        user = res.get("user") or {}
-        if not user.get("nickname"):
+        url = "https://www.douyin.com/user/" + sec_uid
+
+        # 1) 作品列表里的 author（实测更宽松）
+        try:
+            works = DouyinAPI.get_user_work_info(auth, url, max_cursor="0") or {}
+            items = works.get("aweme_list") or []
+            author = (items[0].get("author") or {}) if items else {}
+            if author.get("nickname"):
+                profile = dict(author)
+                profile["sec_uid"] = author.get("sec_uid") or sec_uid
+                return profile_to_identity(profile)
+        except Exception as exc:  # noqa: BLE001
+            text = str(exc)
+            if "人机验证" in text or "bdturing" in text.lower():
+                self._note_risk(exc)
+                raise
+            # 其它错误（没作品/私密）继续走主页接口
+
+        # 2) 主页接口（可能单独被 bdturing 挡，挡住就冷却 30 分钟）
+        if time.time() < getattr(self, "profile_blocked_until", 0.0):
             return None
-        return profile_to_identity(user)
+        try:
+            res = DouyinAPI.get_user_info(auth, url) or {}
+            user = res.get("user") or {}
+            if not user.get("nickname"):
+                return None
+            return profile_to_identity(user)
+        except Exception as exc:  # noqa: BLE001
+            text = str(exc)
+            if "人机验证" in text or "bdturing" in text.lower():
+                self.profile_blocked_until = time.time() + 1800
+                print(f"[identity] 主页接口被人机验证挡了，改为只用作品列表 30 分钟：{text[:80]}")
+            raise
 
     def resolve_now(self, viewer_key_, sec_uid=None):
         """同步解析一个人（前端「重新解析」按钮 / 手工触发）。"""
@@ -415,8 +537,15 @@ class IdentityResolver:
             sec_uid = row.get("sec_uid") or ""
         if not sec_uid:
             return {"ok": False, "reason": "这个人没有 sec_uid，无法查主页（匿名用户需后台标注）"}
+        if self._blocked():
+            return {"ok": False, "reason": self.blocked_reason or "风控静默期，稍后再试"}
         self._rate_limit()          # 人工点开身份卡也会查主页，同样要排队，别把接口打爆
-        identity = self.fetch_profile(sec_uid)
+        try:
+            identity = self.fetch_profile(sec_uid)
+        except Exception as exc:  # noqa: BLE001
+            if self._blocked():
+                return {"ok": False, "reason": self.blocked_reason}
+            return {"ok": False, "reason": f"查主页失败：{type(exc).__name__}: {str(exc)[:80]}"}
         if not identity:
             return {"ok": False, "reason": "主页接口没返回昵称（可能被封/已注销）"}
         self.store.set_identity(viewer_key_, real_nickname=identity["real_nickname"],
@@ -438,11 +567,14 @@ class IdentityResolver:
             "failed": self.stats["fail"],
             "skipped": self.stats["skipped"],
             "queue_size": self._q.qsize(),
+            "high_queue": len(self._heap),
             "worker_alive": bool(thread and thread.is_alive()),
             "failed_cache": len(self._failed),
             "window": len(self._window),
             "min_interval": self.min_interval,
             "per_minute": self.per_minute,
+            "blocked_seconds": max(0, int(self.blocked_until - time.time())),
+            "blocked_reason": self.blocked_reason,
         }
 
     def stop(self):

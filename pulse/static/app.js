@@ -446,7 +446,7 @@ function viewerRow(v) {
     online ? "近 5 分钟在房间里" : "",
   ].filter(Boolean).join("\n");
   return `<div class="viewer-row${selectedKey === v.viewer_key ? " selected" : ""}" data-key="${esc(v.viewer_key)}" title="${esc(tip)}">` +
-    `<div class="v-user"><span class="avatar">${avatarSVG(v.viewer_key || name, v.masked && !v.real_nickname)}</span>` +
+    `<div class="v-user"><span class="avatar">${v.avatar ? `<img class="avatar-img" src="${esc(v.avatar)}" loading="lazy" alt="">` : avatarSVG(v.viewer_key || name, v.masked && !v.real_nickname)}</span>` +
     `<div class="v-names"><span class="v-name">${online ? '<i class="online-dot"></i>' : ""}${esc(name)}<i class="v-masked-alias">${esc(maskedName)}</i></span>` +
     `<span class="v-short" title="${esc(v.uid ? "uid " + v.uid : "")}${esc(v.webcast_uid ? " webcast_uid " + v.webcast_uid : "")}">${esc(v.short_id || "")}${v.rank_no ? " · 榜" + v.rank_no : ""}</span></div>${userBadges(v)}</div>` +
     `<span>${identityCell(v)}</span><span>${visit}</span><span>${diamond}</span>` +

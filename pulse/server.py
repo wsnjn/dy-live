@@ -69,6 +69,7 @@ def _viewer_public(row, online=False, online_rank=0):
         "online": bool(online),
         "online_rank": int(online_rank or 0),
         "nickname": row.get("nickname") or "",
+        "avatar": row.get("avatar") or "",
         "real_nickname": row.get("real_nickname") or "",
         "masked": bool(row.get("masked")),
         "identity_status": row.get("identity_status") or ("known" if row.get("real_nickname") else ""),

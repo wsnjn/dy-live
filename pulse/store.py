@@ -194,7 +194,7 @@ class Store:
         """老库增量升级：补上后来加的列，不丢已有数据。"""
         wanted = {
             "visits": [("rank_no", "INTEGER DEFAULT 0"), ("rank_score", "INTEGER DEFAULT 0")],
-            "viewers": [("seen_days", "INTEGER DEFAULT 0")],
+            "viewers": [("seen_days", "INTEGER DEFAULT 0"), ("avatar", "TEXT DEFAULT ''")],
             "rooms": [("viewer_count", "INTEGER DEFAULT 0"), ("web_rid", "TEXT DEFAULT ''")],
         }
         for table, columns in wanted.items():
@@ -339,6 +339,13 @@ class Store:
                 # PK 名单只有 uid：如果同一 uid 在别处已经拿到 sec_uid，就补过来
                 if viewer.get("uid") and not viewer.get("sec_uid"):
                     self.bridge_by_uid(viewer.get("uid"), key)
+                if viewer.get("avatar"):
+                    try:
+                        self._conn.execute("update viewers set avatar=? where viewer_key=?",
+                                           (str(viewer["avatar"])[:300], key))
+                        self._conn.commit()
+                    except Exception:  # noqa: BLE001
+                        pass
                 self._identity[key] = dict(self._identity.get(key) or {}, **viewer)
                 self._viewers[key] = dict(self._viewers.get(key) or {}, **viewer)
 
