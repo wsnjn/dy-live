@@ -1192,8 +1192,12 @@ class LiveHub:
         raise ValueError("私信对象需要是数字 uid 或用户主页 URL")
 
     # ---------------- 直播巡场（自动发弹幕） ----------------
-    def livebot_start(self, text, max_rooms=20, interval_min=12, interval_max=30):
-        """用 CDP 驱动已登录浏览器：逐个进直播间，在输入框里发一句弹幕。"""
+    def livebot_start(self, text, max_rooms=20, interval_min=12, interval_max=30,
+                      exclude=None, mode="recommend"):
+        """用 CDP 驱动已登录浏览器：逐个进直播间，在输入框里发一句弹幕。
+
+        只走「推荐流」+ 可选「聊天」分类，并按 exclude 排除团播/连麦/游戏等。
+        """
         text = (text or "").strip()
         if not text:
             self._enqueue({"type": "livebot", "ok": False, "reason": "弹幕内容为空"})
@@ -1212,7 +1216,7 @@ class LiveHub:
             if rec.get("stage") == "discover":
                 self._push_livebot_line(
                     f"房间池 {rec.get('rooms')} 间 · 本轮可用 {rec.get('fresh')} 间"
-                    f"（今日已发 {rec.get('skipped_today') or 0} 间已跳过）"
+                    f"（已过滤 {rec.get('filtered') or 0} 间团播/其他，今日已发 {rec.get('skipped_today') or 0} 间已跳过）"
                     f" · 已发 {rec.get('sent')}/{rec.get('target')}")
                 return
             if rec.get("stage") == "done":
@@ -1235,7 +1239,9 @@ class LiveHub:
                 from pulse import livebot as livebot_mod
                 livebot_mod.walk(text, max_rooms=int(max_rooms),
                                  interval=(float(interval_min), float(interval_max)),
-                                 stop_event=stop_event, on_log=on_log)
+                                 stop_event=stop_event, on_log=on_log,
+                                 exclude=exclude or livebot_mod.DEFAULT_EXCLUDE,
+                                 mode=mode or "recommend")
             except Exception as exc:  # noqa: BLE001
                 self._push_livebot_line(f"巡场异常：{type(exc).__name__}: {str(exc)[:80]}")
             finally:
@@ -1604,7 +1610,9 @@ async def ws_handler(hub, ws):
                 hub.livebot_start(msg.get("text") or "",
                                   max_rooms=int(msg.get("max_rooms") or 20),
                                   interval_min=float(msg.get("interval_min") or 12),
-                                  interval_max=float(msg.get("interval_max") or 30))
+                                  interval_max=float(msg.get("interval_max") or 30),
+                                  exclude=msg.get("exclude"),
+                                  mode=msg.get("mode") or "recommend")
             elif t == "livebot_stop":
                 hub.livebot_stop_run()
             elif t == "livebot_status":

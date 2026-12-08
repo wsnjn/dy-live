@@ -86,12 +86,19 @@ DISCOVER_JS = r"""
       if (card.querySelector('[data-e2e="livecard-title"],[data-e2e="livecard-metatext"]')) break;
     }
     const title = clean(card.querySelector('[data-e2e="livecard-title"]')?.textContent) || clean(a.textContent).slice(0, 40);
+    const cardText = clean(card.innerText).slice(0, 200);
+    const author = (/@\s*([^\s@]{1,30})/.exec(cardText) || [])[1] || '';
     seen.add(m[1]);
-    out.push({ roomId: m[1], url: 'https://live.douyin.com/' + m[1], title: title.slice(0, 40) });
+    out.push({ roomId: m[1], url: 'https://live.douyin.com/' + m[1],
+               title: title.slice(0, 40), author: author.slice(0, 30) });
   });
   return JSON.stringify(out.slice(0, 60));
 })()
 """
+
+
+# 默认排除：团播、连麦局、PK、游戏/户外/带货。用户只要「个播 · 颜值 · 聊天」。
+DEFAULT_EXCLUDE = "团播,多人,连麦,组局,PK,游戏,王者,和平精英,蛋仔,斗地主,户外,带货,开黑,组队"
 
 
 CATEGORY_JS = r"""
@@ -233,21 +240,23 @@ class CdpPage:
             self.eval("window.scrollTo(0, (window.scrollY||0) + 800)")
         return []
 
-    def collect_rooms(self, rounds=3, categories=None):
-        """把发现页 + 各分类 tab 的房间都收一遍。
+    def collect_rooms(self, rounds=3, mode="recommend"):
+        """只收「推荐流」（以及可选的「聊天」分类），不跨到舞蹈/游戏等频道。
 
-        实测：单页只有 20 个房间、滚动不再增加；但切换分类 tab 会换一批，
-        多轮循环能拿到几百个不同的房间号（2000 间靠的是多轮 + 每天增量）。
+        mode:
+            recommend —— 只用首页推荐流（账号大数据已经推的是颜值聊天个播）
+            chat      —— 推荐流 + 聊天分类
+            both      —— 同上（别名）
+        实测：单页 20 个房间，滚动不再增加；多轮刷新能换出一批新的。
         """
-        categories = categories or ["舞蹈", "音乐", "游戏", "聊天", "生活", "运动", "二次元", "文化"]
         seen = {}
         for _ in range(max(1, rounds)):
             for room in self.discover():
                 seen.setdefault(room["roomId"], room)
-            for name in categories:
-                self.eval("(() => { const f = " + CATEGORY_JS + "; return f(" + json.dumps(name) + "); })()")
+            if mode in ("chat", "both"):
+                self.eval("(() => { const f = " + CATEGORY_JS + "; return f('聊天'); })()")
                 time.sleep(2.0)
-                self.eval("window.scrollTo(0, (window.scrollY||0) + 1200)")
+                self.eval("window.scrollTo(0, (window.scrollY||0) + 1000)")
                 time.sleep(0.8)
                 val = self.eval(DISCOVER_JS)
                 for room in (json.loads(val) if val else []):
@@ -368,11 +377,29 @@ def ensure_browser(port=9222, profile=None, prefer_edge=True):
     return False
 
 
-def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, port=9222):
-    """巡场：从直播发现页取房间，逐个进房发一句弹幕。
+def _filter_rooms(rooms, exclude=DEFAULT_EXCLUDE):
+    """只留「个播 · 颜值 · 聊天」：按标题/主播名排除团播、连麦、PK、游戏等。"""
+    keys = [k.strip() for k in (exclude or "").split(",") if k.strip()]
+    if not keys:
+        return rooms, []
+    kept, dropped = [], []
+    for room in rooms:
+        text = f"{room.get('title') or ''} {room.get('author') or ''}"
+        hit = next((k for k in keys if k in text), None)
+        if hit:
+            dropped.append({**room, "why": hit})
+        else:
+            kept.append(room)
+    return kept, dropped
+
+
+def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, port=9222,
+         exclude=DEFAULT_EXCLUDE, mode="recommend"):
+    """巡场：从「推荐流」取房间，逐个进房发一句弹幕。
 
     stop_event: threading.Event，置位即停
     on_log: callable(dict) 用于把进度推给前端
+    exclude: 逗号分隔的排除词（团播/连麦/游戏…），按标题+主播名过滤
     返回每条房间的结果列表。
     """
     def log(payload):
@@ -394,13 +421,14 @@ def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, po
         while len(results) < max_rooms and empty_rounds < 3:
             if stop_event is not None and stop_event.is_set():
                 break
-            pool = page.collect_rooms(rounds=3)
+            pool = page.collect_rooms(rounds=3, mode=mode)
+            pool, dropped = _filter_rooms(pool, exclude)
             fresh = [r for r in pool if r.get("roomId") and r["roomId"] not in visited]
             skipped_today = [r for r in fresh if str(r["roomId"]) in done_today]
             fresh = [r for r in fresh if str(r["roomId"]) not in done_today]
             log({"stage": "discover", "rooms": len(pool), "fresh": len(fresh),
-                 "skipped_today": len(skipped_today), "sent": len(results),
-                 "target": max_rooms})
+                 "filtered": len(dropped), "skipped_today": len(skipped_today),
+                 "sent": len(results), "target": max_rooms})
             if not fresh:
                 empty_rounds += 1
                 continue

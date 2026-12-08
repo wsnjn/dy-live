@@ -673,7 +673,9 @@ function initLivebot() {
     send({ type: "livebot_start", text,
       max_rooms: Number($("livebotMax").value) || 20,
       interval_min: Number($("livebotMin").value) || 12,
-      interval_max: Number($("livebotMaxInt").value) || 30 });
+      interval_max: Number($("livebotMaxInt").value) || 30,
+      mode: ($("livebotMode") && $("livebotMode").value) || "recommend",
+      exclude: ($("livebotExclude") && $("livebotExclude").value) || "" });
     toast("开始巡场，日志在下面滚动");
   });
   stop.addEventListener("click", () => { send({ type: "livebot_stop" }); toast("已请求停止"); });

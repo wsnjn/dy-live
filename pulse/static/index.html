@@ -135,11 +135,24 @@
             <input class="input" id="livebotText" value="关注我有小惊喜" maxlength="100" placeholder="要发的弹幕">
             <label class="livebot-field">目标 <input class="input" id="livebotMax" type="number" min="1" max="2000" value="200"> 间</label>
             <label class="livebot-field">间隔 <input class="input" id="livebotMin" type="number" min="5" max="300" value="12">–<input class="input" id="livebotMaxInt" type="number" min="5" max="300" value="30"> 秒</label>
+            <label class="livebot-field">范围
+              <select class="input" id="livebotMode">
+                <option value="recommend" selected>推荐流（只按我的算法）</option>
+                <option value="chat">推荐流 + 聊天分类</option>
+              </select>
+            </label>
             <button class="btn primary" id="livebotStart">开始巡场</button>
             <button class="btn" id="livebotStop">停止</button>
           </div>
+          <div class="livebot-row">
+            <label class="livebot-field" style="flex:1">排除词
+              <input class="input" id="livebotExclude" style="flex:1;min-width:260px"
+                     value="团播,多人,连麦,组局,PK,游戏,王者,和平精英,蛋仔,斗地主,户外,带货,开黑,组队"
+                     placeholder="逗号分隔，命中标题或主播名就跳过">
+            </label>
+          </div>
           <div class="livebot-log" id="livebotLog">还没有跑过。开始后会一行一条：进了哪个直播间、发没发出去。</div>
-          <div class="livebot-tip">房间池来自发现页 + 各分类 tab（每轮几百间，发过的当天自动跳过）；用的是「私信」那个已登录浏览器会话（助理-六六），页面出现验证会立刻停。</div>
+          <div class="livebot-tip">只走「推荐流」（你的账号算法推的就是个播颜值聊天），团播/连麦/游戏按排除词跳过；用的是「私信」那个已登录浏览器会话（助理-六六），页面出现验证会立刻停。</div>
         </div>
 
         <!-- 场上人名单（核心） -->

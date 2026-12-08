@@ -120,11 +120,14 @@ pulse/static/app.js（KPI / 场上人名单 / 身份卡抽屉 / 大R榜 / 弹幕
 
 用途：像真人一样一间间进直播间，在弹幕输入框里发一句固定话术，把结果打回控制台。
 
-- 入口：数据监听页 KPI 下方「直播巡场」卡片（话术 / 最多几间 / 间隔秒数 / 开始 / 停止 + 实时日志）。
+- 入口：数据监听页 KPI 下方「直播巡场」卡片（话术 / 目标间数 / 间隔秒数 / 范围 / 排除词 / 开始 / 停止 + 实时日志）。
+- **只走「推荐流」**：首页推荐是账号大数据推的（个播 · 颜值 · 聊天），不再跨到舞蹈/游戏等分类；
+  可选「推荐流 + 聊天分类」多拿一些房间。团播、连麦、PK、游戏等按「排除词」过滤（默认已填）。
 - 实现：`pulse/livebot.py`，CDP 驱动**同一个已登录浏览器**（登录态就是私信那个账号）：
   按坐标点输入框 → 注入文字 → 回车 → 读弹幕区确认回显 → 下一间。
 - 浏览器：复用 `~/.dsh/douyin-browser/cli-profile`（Edge），没调试端口时自动拉起；端口 9222。
-- WS：`livebot_start {text, max_rooms, interval_min, interval_max}` / `livebot_stop` / `livebot_status`。
+- WS：`livebot_start {text, max_rooms, interval_min, interval_max, mode, exclude}` / `livebot_stop` / `livebot_status`。
+  `mode=recommend`（默认）或 `chat`；`exclude` 是逗号分隔的排除词。
 - 命令行：`python -m pulse.livebot --discover`（列房间）、`--send "话术" --confirm`（当前房间发一条）。
 
 边界与风险（务必读）：
