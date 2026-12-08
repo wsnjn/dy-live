@@ -1,0 +1,4 @@
+# 行尾规范：Windows 上 core.autocrlf=true 会把脚本写成 CRLF，
+# 但 Linux 的 bash 遇到 CRLF 会报 `$'\r': command not found`，所以 shell 脚本强制 LF。
+*.sh text eol=lf
+*.service text eol=lf
