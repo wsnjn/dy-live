@@ -125,6 +125,23 @@
           </div>
         </div>
 
+        <!-- 直播巡场：自动进直播间发弹幕（CDP 驱动已登录浏览器） -->
+        <div class="card glass livebot-card" id="livebotCard">
+          <div class="card-title">
+            <span>直播巡场 <span class="card-sub">逐个进直播间 · 在弹幕框里发一句话 · 发完换下一间</span></span>
+            <span class="badge" id="livebotBadge">未启动</span>
+          </div>
+          <div class="livebot-row">
+            <input class="input" id="livebotText" value="关注我有小惊喜" maxlength="100" placeholder="要发的弹幕">
+            <label class="livebot-field">目标 <input class="input" id="livebotMax" type="number" min="1" max="2000" value="200"> 间</label>
+            <label class="livebot-field">间隔 <input class="input" id="livebotMin" type="number" min="5" max="300" value="12">–<input class="input" id="livebotMaxInt" type="number" min="5" max="300" value="30"> 秒</label>
+            <button class="btn primary" id="livebotStart">开始巡场</button>
+            <button class="btn" id="livebotStop">停止</button>
+          </div>
+          <div class="livebot-log" id="livebotLog">还没有跑过。开始后会一行一条：进了哪个直播间、发没发出去。</div>
+          <div class="livebot-tip">房间池来自发现页 + 各分类 tab（每轮几百间，发过的当天自动跳过）；用的是「私信」那个已登录浏览器会话（助理-六六），页面出现验证会立刻停。</div>
+        </div>
+
         <!-- 场上人名单（核心） -->
         <div class="card glass viewer-card" id="viewerCard" hidden>
           <div class="card-title viewer-headline">

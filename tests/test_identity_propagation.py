@@ -64,6 +64,7 @@ class PropagationTest(unittest.TestCase):
         self.store.record_event(self.room, {
             "viewer_key": self.wkey, "uid": "", "webcast_uid": WEBCAST_UID,
             "sec_uid": "", "nickname": "师***", "masked": True,
+            "pay_grade_level": 24,   # 现行规则：无等级/无送礼的纯匿名不落库
             "first_seen": 1, "last_seen": 1,
         }, {"type": "chat", "content": "主播好", "ts": 1})
         self.store.flush()

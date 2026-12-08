@@ -61,7 +61,9 @@ class StoreTest(unittest.TestCase):
         self.store.ensure_room(self.room, title="测试直播间", anchor_uid="64461996577")
         now = int(time.time())
         normal = identity.normalize_user(NORMAL_USER, ts=now)
-        masked = identity.normalize_user(MASKED_USER, ts=now)
+        # 现行规则：无消费等级、无送礼、无 uid/sec_uid 的纯匿名用户不落库，
+        # 所以给神秘人一个消费等级（真实场景里榜单会带回来）
+        masked = identity.normalize_user(dict(MASKED_USER, pay_grade_level=24), ts=now)
         self.assertFalse(normal["masked"])
         # 主键优先 webcast_uid（同一个人在普通/匿名房间共用一行）
         self.assertTrue(normal["viewer_key"].startswith("w:"))
@@ -94,7 +96,8 @@ class StoreTest(unittest.TestCase):
 
     def test_manual_identity_sticks(self):
         now = int(time.time())
-        masked = identity.normalize_user(MASKED_USER, ts=now)
+        # 规则：纯匿名（无等级/无送礼/无 uid）不落库 → 给一个消费等级模拟真实榜单带回的数据
+        masked = identity.normalize_user(dict(MASKED_USER, pay_grade_level=24), ts=now)
         self.store.record_event(self.room, masked, {"type": "chat", "content": "hi", "ts": now})
         self.store.flush()
         key = masked["viewer_key"]
@@ -120,7 +123,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(rows[0]["fan_club_level"], 3)
 
     def test_identity_export(self):
-        masked = identity.normalize_user(MASKED_USER)
+        masked = identity.normalize_user(dict(MASKED_USER, pay_grade_level=24))
         self.store.record_event(self.room, masked, {"type": "chat", "content": "x"})
         self.store.flush()
         path = os.path.join(self.dir, "export.csv")

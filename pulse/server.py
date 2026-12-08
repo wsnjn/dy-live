@@ -147,6 +147,9 @@ class LiveHub:
         self.im = None
         self.im_thread = None
         self.im_state = "off"   # off / connecting / connected / error
+        # 直播巡场（自动发弹幕）：状态 + 停止信号
+        self.livebot_state = {"running": False, "text": "", "sent": 0, "tried": 0, "log": []}
+        self.livebot_stop = None
         # 身份回填：库里有 sec_uid 但还没解析过的观众，后台慢慢补齐
         self._backfill_thread = None
         self._backfill_started = False
@@ -1188,6 +1191,79 @@ class LiveHub:
             return int(info["user"]["uid"])
         raise ValueError("私信对象需要是数字 uid 或用户主页 URL")
 
+    # ---------------- 直播巡场（自动发弹幕） ----------------
+    def livebot_start(self, text, max_rooms=20, interval_min=12, interval_max=30):
+        """用 CDP 驱动已登录浏览器：逐个进直播间，在输入框里发一句弹幕。"""
+        text = (text or "").strip()
+        if not text:
+            self._enqueue({"type": "livebot", "ok": False, "reason": "弹幕内容为空"})
+            return
+        if self.livebot_state.get("running"):
+            self._enqueue({"type": "livebot", "ok": False, "reason": "已经在跑了"})
+            return
+        stop_event = threading.Event()
+        self.livebot_stop = stop_event
+        self.livebot_state = {"running": True, "text": text, "sent": 0, "tried": 0,
+                              "started_at": time.time(), "log": []}
+        self._enqueue({"type": "livebot_state", **self._livebot_public()})
+
+        def on_log(rec):
+            st = self.livebot_state
+            if rec.get("stage") == "discover":
+                self._push_livebot_line(
+                    f"房间池 {rec.get('rooms')} 间 · 本轮可用 {rec.get('fresh')} 间"
+                    f"（今日已发 {rec.get('skipped_today') or 0} 间已跳过）"
+                    f" · 已发 {rec.get('sent')}/{rec.get('target')}")
+                return
+            if rec.get("stage") == "done":
+                st["running"] = False
+                self._push_livebot_line(
+                    f"巡场结束：发出 {rec.get('sent')} 条，跳过 {rec.get('skipped')} 个房间")
+                self._enqueue({"type": "livebot_state", **self._livebot_public()})
+                return
+            st["tried"] += 1
+            if rec.get("ok"):
+                st["sent"] += 1
+                mark = "✅ 已发" + ("（有回显）" if rec.get("confirmed") else "")
+            else:
+                mark = "⚠️ " + str(rec.get("reason") or "失败")[:30]
+            self._push_livebot_line(f"{rec.get('title') or rec.get('room')} · {mark}")
+            self._enqueue({"type": "livebot_state", **self._livebot_public()})
+
+        def work():
+            try:
+                from pulse import livebot as livebot_mod
+                livebot_mod.walk(text, max_rooms=int(max_rooms),
+                                 interval=(float(interval_min), float(interval_max)),
+                                 stop_event=stop_event, on_log=on_log)
+            except Exception as exc:  # noqa: BLE001
+                self._push_livebot_line(f"巡场异常：{type(exc).__name__}: {str(exc)[:80]}")
+            finally:
+                self.livebot_state["running"] = False
+                self._enqueue({"type": "livebot_state", **self._livebot_public()})
+
+        threading.Thread(target=work, daemon=True, name="pulse-livebot").start()
+
+    def _livebot_public(self):
+        st = self.livebot_state or {}
+        return {"running": bool(st.get("running")), "text": st.get("text", ""),
+                "sent": st.get("sent", 0), "tried": st.get("tried", 0),
+                "log": (st.get("log") or [])[-40:]}
+
+    def _push_livebot_line(self, line):
+        entry = f"[{time.strftime('%H:%M:%S')}] {line}"
+        st = self.livebot_state
+        st.setdefault("log", []).append(entry)
+        st["log"] = st["log"][-200:]
+        self._enqueue({"type": "livebot_log", "line": entry, **self._livebot_public()})
+
+    def livebot_stop_run(self):
+        ev = self.livebot_stop
+        if ev is not None:
+            ev.set()
+        self.livebot_state["running"] = False
+        self._push_livebot_line("已请求停止巡场（当前这一间发完就停）")
+
     def im_send(self, to, content):
         if not self._ensure_auth():
             self._enqueue({"type": "im_sent", "ok": False, "error": "未登录"})
@@ -1524,6 +1600,16 @@ async def ws_handler(hub, ws):
                 hub.stop_im()
             elif t == "im_send":
                 hub.im_send(msg.get("to") or "", msg.get("content") or "")
+            elif t == "livebot_start":
+                hub.livebot_start(msg.get("text") or "",
+                                  max_rooms=int(msg.get("max_rooms") or 20),
+                                  interval_min=float(msg.get("interval_min") or 12),
+                                  interval_max=float(msg.get("interval_max") or 30))
+            elif t == "livebot_stop":
+                hub.livebot_stop_run()
+            elif t == "livebot_status":
+                await ws.send(json.dumps({"type": "livebot_state", **hub._livebot_public()},
+                                         ensure_ascii=False))
             elif t == "crawl":
                 hub.crawl(msg)
     finally:

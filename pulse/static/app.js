@@ -646,6 +646,39 @@ function closeIdentity() {
 function cellHTML(k, v, small) {
   return `<div class="id-cell"><div class="k">${esc(k)}</div><div class="v${small ? " small" : ""}">${v}</div></div>`;
 }
+// 直播巡场：开始/停止 + 日志
+function renderLivebot(m) {
+  const card = $("livebotCard");
+  if (!card) return;
+  card.hidden = false;
+  const badge = $("livebotBadge");
+  const logBox = $("livebotLog");
+  if (m.running !== undefined) {
+    badge.textContent = m.running ? `巡场中 · 已发 ${m.sent || 0} 条` : `已停止 · 共发 ${m.sent || 0} 条`;
+    badge.classList.toggle("on", !!m.running);
+    $("livebotStart").disabled = !!m.running;
+    $("livebotStop").disabled = !m.running;
+  }
+  if (Array.isArray(m.log) && m.log.length) {
+    logBox.textContent = m.log.join("\n");
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+}
+function initLivebot() {
+  const start = $("livebotStart"), stop = $("livebotStop");
+  if (!start || !stop) return;
+  start.addEventListener("click", () => {
+    const text = ($("livebotText").value || "").trim();
+    if (!text) { toast("先写一句要发的弹幕"); return; }
+    send({ type: "livebot_start", text,
+      max_rooms: Number($("livebotMax").value) || 20,
+      interval_min: Number($("livebotMin").value) || 12,
+      interval_max: Number($("livebotMaxInt").value) || 30 });
+    toast("开始巡场，日志在下面滚动");
+  });
+  stop.addEventListener("click", () => { send({ type: "livebot_stop" }); toast("已请求停止"); });
+  send({ type: "livebot_status" });
+}
 function renderIdentity(d) {
   d = d || {};
   const name = d.real_nickname || d.nickname || "匿名";
@@ -1093,7 +1126,10 @@ function handleServerMsg(m) {
       setAuthBar(false, m.resolver.blocked_reason);
     }
     renderTabs(); updateConnUI();
-    if (m.type === "hello" && State.activeId) send({ type: "viewers", live_id: State.activeId });
+    if (m.type === "hello") {
+      send({ type: "livebot_status" });   // 连上就同步巡场状态（initLivebot 那次可能早于 socket 就绪）
+      if (State.activeId) send({ type: "viewers", live_id: State.activeId });
+    }
   } else if (m.type === "status") {
     const lid = m.live_id;
     if (!lid) return;
@@ -1141,6 +1177,8 @@ function handleServerMsg(m) {
   } else if (m.type === "viewer_detail") {
     detailCache[m.viewer_key] = m.detail || {};
     if (selectedKey === m.viewer_key) renderIdentity(m.detail || {});
+  } else if (m.type === "livebot_state" || m.type === "livebot_log") {
+    renderLivebot(m);
   } else if (m.type === "identity_found") {
     const room = activeRoom();
     if (room) {
@@ -1931,6 +1969,7 @@ function init() {
   initImPanel();
   initImThreadEvents();
   initIdentity();
+  initLivebot();
   initAnchorEvents();
   initRoomsHistory();
   initQuickOpen();

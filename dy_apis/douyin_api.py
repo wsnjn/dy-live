@@ -899,6 +899,13 @@ class DouyinAPI:
                     anchor_id = re.findall(r'\\"anchor\\":\{\\"id_str\\":\\"(\d+)\\"', script.string)[0]
                     # , \"sec_uid\":\"M
                     sec_uid = re.findall(r'\\"sec_uid\\":\\"(.*?)\\"', script.string)[0]
+                    # anchor 对象里的昵称：页面上"主播：xxx"就是它，拿来做跳转用
+                    anchor_name = ""
+                    try:
+                        anchor_name = re.findall(
+                            r'\\"anchor\\":\{[^{}]*?\\"nickname\\":\\"(.*?)\\"', script.string)[0]
+                    except Exception:
+                        anchor_name = ""
                     room_status = room_info[0]
                     room_title = room_info[1]
                     res = {
@@ -907,6 +914,7 @@ class DouyinAPI:
                         "user_unique_id": user_unique_id,
                         "anchor_id": anchor_id,
                         "sec_uid": sec_uid,
+                        "anchor_name": anchor_name,
                         "ttwid": ttwid,
                         # 2 是直播中 4 是未开播
                         "room_status": room_status,
