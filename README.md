@@ -192,6 +192,26 @@ python quick_publish.py
 - `dy_live/pk.py` 包含直播间 PK 事件解析
 
 
+## ☁️ 部署到云服务器
+
+Pulse 控制台（`pulse/`）可以独立部署在一台 Linux 云服务器上（Oracle Always Free / 腾讯云轻量等）：
+
+```bash
+# 1) 先确认这台机能不能连抖音（境外 IP 常常被风控）
+git clone https://github.com/wsnjn/dy-live.git /opt/pulse
+cd /opt/pulse && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python tests/host_probe.py --room <web_rid>   # 0=可用 1=网络不通 2=风控/Cookie
+
+# 2) 一键安装（systemd 常驻 + 防火墙 + 自检）
+sudo bash deploy/setup.sh
+
+# 3) 填 .env 里的 DY_COOKIES / DY_LIVE_COOKIES，重启
+sudo nano /opt/pulse/.env && sudo systemctl restart pulse
+```
+
+细节见 [`deploy/README.md`](deploy/README.md)：端口/反代（`deploy/Caddyfile`）、ARM 依赖、无头浏览器登录、常见故障。
+
+
 ## 🍥日志
    
 | 日期       | 说明                                   |

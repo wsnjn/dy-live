@@ -1,0 +1,27 @@
+# Caddy 反向代理：只暴露一个 80/443 端口
+#
+#   /ws   → 8766（WebSocket）
+#   其余  → 8765（页面 + REST）
+#
+# 用法：
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# 说明：前端 app.js 检测到页面端口是 80/443 时，会自动把 WS 地址切成同源 /ws，
+#       所以不需要改页面代码。要走 HTTPS，把下面 :80 换成你的域名（Caddy 会自动签证书）。
+
+{
+    auto_https off
+}
+
+:80 {
+    encode gzip
+
+    handle /ws* {
+        reverse_proxy 127.0.0.1:8766
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:8765
+    }
+}

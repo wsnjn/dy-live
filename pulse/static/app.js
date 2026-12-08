@@ -1066,7 +1066,22 @@ function toast(msg) {
 }
 
 // ---------------- WebSocket 桥接 ----------------
-const WS_URL = (location.protocol === "https:" ? "wss" : "ws") + "://" + (location.hostname || "localhost") + ":8766/ws";
+// 端口规则：
+//   直连本机 8765 → WS 走 8766（原样）
+//   经过反向代理（80/443）→ 走同源 /ws，由 Caddy/Nginx 转给 8766
+//   也可以用 ?ws=wss://host/ws 或 window.PULSE_WS 覆盖
+const WS_URL = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get("ws");
+    if (q) return q;
+  } catch (_) {}
+  if (window.PULSE_WS) return window.PULSE_WS;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const host = location.hostname || "localhost";
+  const port = location.port;
+  if (!port || port === "80" || port === "443") return `${proto}://${location.host}/ws`;
+  return `${proto}://${host}:8766/ws`;
+})();
 let ws = null;
 function connectWS() {
   try {
