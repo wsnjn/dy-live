@@ -17,10 +17,12 @@ import argparse
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
 import urllib.request
+from urllib.parse import quote
 
 import websocket
 
@@ -65,6 +67,13 @@ STATE_JS = r"""
     placeholder: editor ? (editor.getAttribute('data-placeholder') || '') : '',
     ended: /直播已结束|主播已下播|主播暂时离开|直播已关闭/.test(text),
     loginRequired: /扫码登录|登录后即可|手机扫码登录/.test(text),
+    // 掉登录：页面上出现「登录」按钮且没有弹幕输入框（实测 2026-12 会话过期就是这样）
+    needLogin: (() => {
+      if (editor) return false;
+      const btn = [...document.querySelectorAll('button,div,span')]
+        .some(n => (n.innerText || '').trim() === '登录' && n.getBoundingClientRect().width > 4);
+      return btn || /扫码登录/.test(text);
+    })(),
     verificationRequired: /请完成下方验证|请完成验证|安全验证|拖动滑块/.test(text),
     chat: chat.slice(-40),
     bodySample: text.slice(0, 200),
@@ -147,6 +156,38 @@ def mark_sent(room_id):
             json.dump({"date": _today(), "ids": list(ids)[-5000:]}, fh, ensure_ascii=False)
     except Exception:  # noqa: BLE001
         pass
+
+
+# 「不进的直播间」持久化：设一次，之后每轮都生效（网页输入框会被它预填）
+SKIP_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "datas", "livebot_skip.json")
+
+# 默认黑名单：这几个直播间永远不进（用户 2026-12-14 指定）
+DEFAULT_SKIP = ["29363781994", "66543279934", "roubao250708"]
+
+
+def load_skip():
+    try:
+        with open(SKIP_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        items = data.get("skip") or []
+        items = [str(x).strip() for x in items if str(x).strip()]
+        if items:
+            return items
+    except Exception:  # noqa: BLE001
+        pass
+    return list(DEFAULT_SKIP)
+
+
+def save_skip(items):
+    items = [str(x).strip() for x in (items or []) if str(x).strip()]
+    try:
+        os.makedirs(os.path.dirname(SKIP_FILE), exist_ok=True)
+        with open(SKIP_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"skip": items[-200:]}, fh, ensure_ascii=False)
+    except Exception:  # noqa: BLE001
+        pass
+    return items
 
 
 class LiveBotError(RuntimeError):
@@ -262,6 +303,58 @@ class CdpPage:
                 for room in (json.loads(val) if val else []):
                     seen.setdefault(room["roomId"], room)
         return list(seen.values())
+
+    # ---------- 指定直播间解析 ----------
+    def resolve_target(self, token):
+        """把「web_rid / 直播间链接 / 抖音号 / 昵称」解析成直播间。
+
+        返回 {"roomId", "url", "title", "how"} 或 {"error": "..."}。
+        """
+        token = (token or "").strip()
+        if not token:
+            return {"error": "空"}
+        # 1) 纯数字：直接当 web_rid
+        if re.fullmatch(r"\d{6,20}", token):
+            return {"roomId": token, "url": f"https://live.douyin.com/{token}",
+                    "title": "", "how": "web_rid"}
+        # 2) 直播间链接
+        m = re.search(r"live\.douyin\.com/(\d{5,20})", token)
+        if m:
+            return {"roomId": m.group(1), "url": f"https://live.douyin.com/{m.group(1)}",
+                    "title": "", "how": "链接"}
+        # 3) 抖音号 / 昵称：先搜用户，再进主页找「直播中」入口
+        kw = token.lstrip("@")
+        try:
+            self.call("Page.navigate", {"url": "https://www.douyin.com/search/" + quote(kw)})
+        except Exception as exc:  # noqa: BLE001
+            return {"error": f"搜索页打不开: {exc}"}
+        time.sleep(3.0)
+        users = json.loads(self.eval(r"""(() => {
+          const out = [];
+          document.querySelectorAll('a[href*="/user/"]').forEach(a => {
+            const href = a.getAttribute('href') || '';
+            const t = (a.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!out.some(x => x.href === href)) out.push({href, text: t.slice(0, 30)});
+          });
+          return JSON.stringify(out.slice(0, 6));
+        })()""") or "[]")
+        for user in users[:3]:
+            href = user.get("href") or ""
+            if "/user/" not in href:
+                continue
+            self.call("Page.navigate", {"url": "https://www.douyin.com" + href})
+            time.sleep(3.0)
+            live = json.loads(self.eval(r"""(() => {
+              const m = (location.href.match(/live\.douyin\.com\/(\d{5,20})/) || [])[1];
+              const links = [...document.querySelectorAll('a[href*="live.douyin.com/"]')]
+                .map(a => (a.href.match(/live\.douyin\.com\/(\d{5,20})/) || [])[1]).filter(Boolean);
+              const body = document.body ? document.body.innerText : '';
+              return JSON.stringify({room: m || links[0] || '', live: /直播中|正在直播/.test(body)});
+            })()""") or "{}")
+            if live.get("room"):
+                return {"roomId": live["room"], "url": f"https://live.douyin.com/{live['room']}",
+                        "title": (user.get("text") or "")[:20], "how": "抖音号→主页"}
+        return {"error": "没找到在播的直播间（可能没开播/需登录）"}
 
     # ---------- 业务 ----------
     def state(self):
@@ -394,12 +487,15 @@ def _filter_rooms(rooms, exclude=DEFAULT_EXCLUDE):
 
 
 def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, port=9222,
-         exclude=DEFAULT_EXCLUDE, mode="recommend"):
+         exclude=DEFAULT_EXCLUDE, mode="recommend", targets=None, skip=None, dry_run=False):
     """巡场：从「推荐流」取房间，逐个进房发一句弹幕。
 
     stop_event: threading.Event，置位即停
     on_log: callable(dict) 用于把进度推给前端
     exclude: 逗号分隔的排除词（团播/连麦/游戏…），按标题+主播名过滤
+    targets: 指定直播间列表（web_rid / 链接 / 抖音号 / 昵称），优先巡这些
+    skip: **不进的直播间**（web_rid / 链接 / 抖音号 / 昵称），优先级最高，命中就跳过
+    dry_run: 只解析和判断，不真的发弹幕（用于预览会进哪些房间）
     返回每条房间的结果列表。
     """
     def log(payload):
@@ -417,17 +513,118 @@ def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, po
     visited = set()
     done_today = load_sent()
     empty_rounds = 0
+
+    # 2) 「不进的直播间」：先解析成 room_id，同时保留原文用于匹配标题/主播名
+    skip_tokens = [t.strip() for t in (skip or []) if t and t.strip()]
+    if not skip_tokens:
+        skip_tokens = load_skip()          # 没传就用持久化的黑名单
+    else:
+        save_skip(skip_tokens)
+    skip_ids = set()
+    skip_names = set()
+    for token in skip_tokens:
+        if re.fullmatch(r"\d{6,20}", token):
+            skip_ids.add(token)
+            continue
+        m = re.search(r"live\.douyin\.com/(\d{5,20})", token)
+        if m:
+            skip_ids.add(m.group(1))
+            continue
+        try:
+            r = page.resolve_target(token)
+            if r.get("roomId"):
+                skip_ids.add(r["roomId"])
+                if r.get("title"):
+                    skip_names.add(str(r["title"]))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def is_skipped(room):
+        rid = str(room.get("roomId") or "")
+        if rid and rid in skip_ids:
+            return "黑名单（room_id）"
+        text = f"{room.get('title') or ''} {room.get('author') or ''}"
+        for name in skip_names:
+            if name and name in text:
+                return f"黑名单（{name}）"
+        for token in skip_tokens:
+            if token and token in text:
+                return f"黑名单（{token}）"
+        return ""
+
+    def visit(room):
+        """进一个房间并发一条；返回记录，并在需要人工处理时置位 stop_event。"""
+        visited.add(room["roomId"])
+        st = page.goto(room["url"], wait_ready=20)
+        rec = {"room": room["roomId"], "title": (room.get("title") or "")[:24],
+               "ts": int(time.time())}
+        if not st.get("roomId"):
+            rec.update({"ok": False, "reason": "页面没进到直播间"})
+        elif st.get("ended"):
+            rec.update({"ok": False, "reason": "直播间已结束"})
+        elif st.get("needLogin"):
+            rec.update({"ok": False, "reason": "浏览器登录已失效：请在专用浏览器里扫码登录后重试"})
+            if stop_event is not None:
+                stop_event.set()
+        elif st.get("loginRequired") or st.get("verificationRequired"):
+            rec.update({"ok": False, "reason": "需要人工登录/验证，已停止"})
+            if stop_event is not None:
+                stop_event.set()
+        elif not st.get("inputReady"):
+            rec.update({"ok": False, "reason": "没有弹幕输入框"})
+        elif dry_run:
+            rec.update({"ok": False, "dry_run": True, "reason": "预览模式：不发送"})
+        else:
+            time.sleep(random.uniform(0.8, 1.6))
+            out = page.send_comment(text)
+            rec.update(out)
+            if out.get("ok"):
+                mark_sent(room["roomId"])
+        return rec
+
     try:
+        # 1) 先巡「指定直播间」（web_rid / 链接 / 抖音号 / 昵称）
+        for token in (targets or []):
+            if stop_event is not None and stop_event.is_set():
+                break
+            if len(results) >= max_rooms:
+                break
+            resolved = page.resolve_target(token)
+            if not resolved.get("roomId"):
+                log({"stage": "target", "token": token, "ok": False,
+                     "reason": resolved.get("error") or "解析失败"})
+                continue
+            why = is_skipped(resolved)
+            if why:
+                log({"stage": "target", "token": token, "ok": False,
+                     "reason": why, "room": resolved["roomId"]})
+                continue
+            if str(resolved["roomId"]) in done_today:
+                log({"stage": "target", "token": token, "ok": False,
+                     "reason": "今日已发过，跳过", "room": resolved["roomId"]})
+                continue
+            log({"stage": "target", "token": token, "ok": True,
+                 "room": resolved["roomId"], "how": resolved.get("how")})
+            rec = visit(resolved)
+            results.append(rec)
+            log(rec)
+            time.sleep(random.uniform(*interval))
+
+        # 2) 再走「推荐流」
         while len(results) < max_rooms and empty_rounds < 3:
             if stop_event is not None and stop_event.is_set():
                 break
             pool = page.collect_rooms(rounds=3, mode=mode)
             pool, dropped = _filter_rooms(pool, exclude)
+            before_blacklist = len(pool)
+            pool = [r for r in pool if not is_skipped(r)]
+            blacklisted = before_blacklist - len(pool)
             fresh = [r for r in pool if r.get("roomId") and r["roomId"] not in visited]
             skipped_today = [r for r in fresh if str(r["roomId"]) in done_today]
             fresh = [r for r in fresh if str(r["roomId"]) not in done_today]
             log({"stage": "discover", "rooms": len(pool), "fresh": len(fresh),
-                 "filtered": len(dropped), "skipped_today": len(skipped_today),
+                 "filtered": len(dropped), "blacklisted": blacklisted,
+                 "skipped_today": len(skipped_today),
                  "sent": len(results), "target": max_rooms})
             if not fresh:
                 empty_rounds += 1
@@ -438,29 +635,7 @@ def walk(text, max_rooms=20, interval=(12, 30), stop_event=None, on_log=None, po
                     break
                 if len(results) >= max_rooms:
                     break
-                visited.add(room["roomId"])
-                st = page.goto(room["url"], wait_ready=20)
-                rec = {"room": room["roomId"], "title": (room.get("title") or "")[:24],
-                       "ts": int(time.time())}
-                if not st.get("roomId"):
-                    rec.update({"ok": False, "reason": "页面没进到直播间"})
-                elif st.get("ended"):
-                    rec.update({"ok": False, "reason": "直播间已结束"})
-                elif st.get("loginRequired") or st.get("verificationRequired"):
-                    rec.update({"ok": False, "reason": "需要人工登录/验证，已停止"})
-                    results.append(rec)
-                    log(rec)
-                    stop_event.set() if stop_event is not None else None
-                    empty_rounds = 99
-                    break
-                elif not st.get("inputReady"):
-                    rec.update({"ok": False, "reason": "没有弹幕输入框"})
-                else:
-                    time.sleep(random.uniform(0.8, 1.6))
-                    out = page.send_comment(text)
-                    rec.update(out)
-                    if out.get("ok"):
-                        mark_sent(room["roomId"])
+                rec = visit(room)
                 results.append(rec)
                 log(rec)
                 if stop_event is not None and stop_event.is_set():

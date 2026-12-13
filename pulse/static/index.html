@@ -145,6 +145,20 @@
             <button class="btn" id="livebotStop">停止</button>
           </div>
           <div class="livebot-row">
+            <label class="livebot-field" style="flex:1">不进的直播间
+              <input class="input" id="livebotSkip" style="flex:1;min-width:300px"
+                     value="29363781994, 66543279934, roubao250708"
+                     placeholder="黑名单：web_rid / 链接 / 抖音号 / 昵称，逗号或空格分隔；命中这些的直播间不会被进">
+            </label>
+            <label class="livebot-field"><input type="checkbox" id="livebotDry" checked> 只预览不发送（默认勾上，确认名单没问题再取消）</label>
+          </div>
+          <div class="livebot-row">
+            <label class="livebot-field" style="flex:1">指定直播间
+              <input class="input" id="livebotTargets" style="flex:1;min-width:300px"
+                     placeholder="web_rid / 直播间链接 / 抖音号 / 昵称，逗号或空格分隔（会优先巡这些）">
+            </label>
+          </div>
+          <div class="livebot-row">
             <label class="livebot-field" style="flex:1">排除词
               <input class="input" id="livebotExclude" style="flex:1;min-width:260px"
                      value="团播,多人,连麦,组局,PK,游戏,王者,和平精英,蛋仔,斗地主,户外,带货,开黑,组队"

@@ -663,6 +663,11 @@ function renderLivebot(m) {
     logBox.textContent = m.log.join("\n");
     logBox.scrollTop = logBox.scrollHeight;
   }
+  // 持久化的「不进的直播间」：页面打开时自动填进去（用户改过就不覆盖）
+  if (Array.isArray(m.skip) && m.skip.length) {
+    const el = $("livebotSkip");
+    if (el && !el.value.trim()) el.value = m.skip.join(", ");
+  }
 }
 function initLivebot() {
   const start = $("livebotStart"), stop = $("livebotStop");
@@ -675,8 +680,11 @@ function initLivebot() {
       interval_min: Number($("livebotMin").value) || 12,
       interval_max: Number($("livebotMaxInt").value) || 30,
       mode: ($("livebotMode") && $("livebotMode").value) || "recommend",
+      targets: ($("livebotTargets") && $("livebotTargets").value) || "",
+      skip: ($("livebotSkip") && $("livebotSkip").value) || "",
+      dry_run: !!($("livebotDry") && $("livebotDry").checked),
       exclude: ($("livebotExclude") && $("livebotExclude").value) || "" });
-    toast("开始巡场，日志在下面滚动");
+    toast(($("livebotDry") && $("livebotDry").checked) ? "预览模式：只看会进哪些房间，不发送" : "开始巡场，日志在下面滚动");
   });
   stop.addEventListener("click", () => { send({ type: "livebot_stop" }); toast("已请求停止"); });
   send({ type: "livebot_status" });

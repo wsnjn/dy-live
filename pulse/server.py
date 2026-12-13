@@ -15,6 +15,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -101,6 +102,17 @@ def _viewer_public(row, online=False, online_rank=0):
         "rank_score": int(row.get("rank_score") or 0),
         "tags": [{"key": t["key"], "label": t["label"], "cls": t["cls"]} for t in row.get("tags") or []],
     }
+
+
+def _split_targets(raw):
+    """把「web_rid / 链接 / 抖音号」混在一起的输入拆成列表（逗号、空格、换行、分号都行）。"""
+    if not raw:
+        return []
+    if isinstance(raw, (list, tuple)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = re.split(r"[,，\s;；]+", str(raw))
+    return [p.strip() for p in parts if p and p.strip()]
 
 
 class LiveHub:
@@ -1193,10 +1205,13 @@ class LiveHub:
 
     # ---------------- 直播巡场（自动发弹幕） ----------------
     def livebot_start(self, text, max_rooms=20, interval_min=12, interval_max=30,
-                      exclude=None, mode="recommend"):
+                      exclude=None, mode="recommend", targets=None, skip=None, dry_run=False):
         """用 CDP 驱动已登录浏览器：逐个进直播间，在输入框里发一句弹幕。
 
-        只走「推荐流」+ 可选「聊天」分类，并按 exclude 排除团播/连麦/游戏等。
+        只走「推荐流」+ 可选「聊天」分类，并按 exclude 排除团播/连麦/游戏等；
+        targets（web_rid/链接/抖音号/昵称）优先巡；
+        **skip 是「不进的直播间」，优先级最高**；
+        dry_run=True 时只解析判断、不发送。
         """
         text = (text or "").strip()
         if not text:
@@ -1213,10 +1228,20 @@ class LiveHub:
 
         def on_log(rec):
             st = self.livebot_state
+            if rec.get("stage") == "target":
+                if rec.get("ok"):
+                    self._push_livebot_line(
+                        f"指定直播间 {rec.get('token')} → {rec.get('room')}（{rec.get('how')}）")
+                else:
+                    self._push_livebot_line(
+                        f"指定直播间 {rec.get('token')} 跳过：{rec.get('reason')}")
+                return
             if rec.get("stage") == "discover":
                 self._push_livebot_line(
                     f"房间池 {rec.get('rooms')} 间 · 本轮可用 {rec.get('fresh')} 间"
-                    f"（已过滤 {rec.get('filtered') or 0} 间团播/其他，今日已发 {rec.get('skipped_today') or 0} 间已跳过）"
+                    f"（已过滤 {rec.get('filtered') or 0} 间团播/其他、"
+                    f"{rec.get('blacklisted') or 0} 间黑名单，"
+                    f"今日已发 {rec.get('skipped_today') or 0} 间已跳过）"
                     f" · 已发 {rec.get('sent')}/{rec.get('target')}")
                 return
             if rec.get("stage") == "done":
@@ -1229,6 +1254,8 @@ class LiveHub:
             if rec.get("ok"):
                 st["sent"] += 1
                 mark = "✅ 已发" + ("（有回显）" if rec.get("confirmed") else "")
+            elif rec.get("dry_run"):
+                mark = "🔍 预览（未发送）"
             else:
                 mark = "⚠️ " + str(rec.get("reason") or "失败")[:30]
             self._push_livebot_line(f"{rec.get('title') or rec.get('room')} · {mark}")
@@ -1241,7 +1268,10 @@ class LiveHub:
                                  interval=(float(interval_min), float(interval_max)),
                                  stop_event=stop_event, on_log=on_log,
                                  exclude=exclude or livebot_mod.DEFAULT_EXCLUDE,
-                                 mode=mode or "recommend")
+                                 mode=mode or "recommend",
+                                 targets=targets or [],
+                                 skip=skip or [],
+                                 dry_run=bool(dry_run))
             except Exception as exc:  # noqa: BLE001
                 self._push_livebot_line(f"巡场异常：{type(exc).__name__}: {str(exc)[:80]}")
             finally:
@@ -1252,8 +1282,14 @@ class LiveHub:
 
     def _livebot_public(self):
         st = self.livebot_state or {}
+        try:
+            from pulse.livebot import load_skip
+            skip = load_skip()
+        except Exception:  # noqa: BLE001
+            skip = []
         return {"running": bool(st.get("running")), "text": st.get("text", ""),
                 "sent": st.get("sent", 0), "tried": st.get("tried", 0),
+                "skip": skip,
                 "log": (st.get("log") or [])[-40:]}
 
     def _push_livebot_line(self, line):
@@ -1612,7 +1648,10 @@ async def ws_handler(hub, ws):
                                   interval_min=float(msg.get("interval_min") or 12),
                                   interval_max=float(msg.get("interval_max") or 30),
                                   exclude=msg.get("exclude"),
-                                  mode=msg.get("mode") or "recommend")
+                                  mode=msg.get("mode") or "recommend",
+                                  targets=_split_targets(msg.get("targets")),
+                                  skip=_split_targets(msg.get("skip")),
+                                  dry_run=bool(msg.get("dry_run")))
             elif t == "livebot_stop":
                 hub.livebot_stop_run()
             elif t == "livebot_status":
