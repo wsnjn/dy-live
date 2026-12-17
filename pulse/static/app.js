@@ -41,7 +41,7 @@ function newRoom(id) {
     counters: { chat: 0, gift: 0, giftValue: 0, like: 0, follow: 0, member: 0 },
     buckets: [], words: {}, viewers: {}, timeline: [], danmaku: [], lastDm: null,
     pkEvents: [], pkLatest: null,
-    serverViewers: [], kpi: {}, rankTop: [],
+    serverViewers: [], kpi: {}, rankTop: [], cues: [],
   };
 }
 function getRoom(id) {
@@ -842,7 +842,12 @@ function initIdentity() {
   });
   $("idSpeechList").addEventListener("click", (e) => {
     const btn = e.target.closest(".copy");
-    if (btn) copyText(btn.dataset.copy || "");
+    if (!btn) return;
+    const text = btn.dataset.copy || "";
+    copyText(text);
+    // 记一次真实点击：单场报告的「话术使用」就来自这里
+    if (text) send({ type: "speech_used", viewer_key: selectedKey || "", scene: speechScene,
+                     text: text, live_id: State.activeId || "" });
   });
   $("idSpeechRefresh").addEventListener("click", () => {
     if (selectedKey) send({ type: "speech", viewer_key: selectedKey });
@@ -1251,14 +1256,47 @@ function handleServerMsg(m) {
     toast(m.ok ? "已导出 " + m.count + " 条到 " + m.path : "导出失败");
   } else if (m.type === "pk") {
     if (State.rooms[m.live_id]) ingestPk(m.live_id, m.data);
+  } else if (m.type === "cue") {
+    const cr = State.rooms[m.live_id];
+    if (cr) {
+      if (!cr.cues) cr.cues = [];
+      cr.cues.push(m.cue || {});
+      if (cr.cues.length > 40) cr.cues.shift();
+      if (State.activeId === m.live_id) renderCues(cr);
+    }
   } else if (m.type === "aggregate") {
     if (m.stats) State.stats = m.stats;
     renderAggregate(m);
   } else if (m.type === "anchors_list") {
     renderAnchors(m);
+    if (m.error) toast(m.error);
+    else if (m.added) toast("已加入主播名单，每 60 秒自动巡检");
   } else if (m.type === "rooms_history") {
     roomsHistory = m.rooms || [];
     renderRoomsHistory();
+  } else if (m.type === "report") {
+    if (m.ok && m.report) {
+      reportRoomId = m.room_id || m.report.room_id || "";
+      const rp = m.report;
+      $("reportSub").textContent = (rp.title || rp.anchor || m.room_id || "") +
+        (rp.generated_at ? " · " + timeStr(rp.generated_at * 1000) : "");
+      $("reportBody").textContent = rp.text || "";
+      $("reportModal").hidden = false;
+      // 报告已存在：把列表里对应按钮改成「查看报告」
+      const hit = roomsHistory.find(x => x.room_id === reportRoomId);
+      if (hit && !hit.has_report) { hit.has_report = true; renderRoomsHistory(); }
+    } else if (m.reason) {
+      toast("报告：" + m.reason);
+    }
+  } else if (m.type === "report_ready") {
+    if (roomsHistory.length) requestRoomsHistory();
+    const rp = m.report || {};
+    toast("单场报告已归档：" + (rp.title || rp.anchor || m.room_id || ""));
+    if (reportRoomId === m.room_id && !$("reportModal").hidden) {
+      send({ type: "report_get", room_id: m.room_id });
+    }
+  } else if (m.type === "report_busy") {
+    toast("正在生成单场报告…");
   } else if (m.type === "pk_identity") {
     if (m.stats) State.stats = m.stats;
     renderPkIdentity(m);
@@ -1334,8 +1372,9 @@ function refreshActive() {
   if (r) {
     renderKPI(r); renderViewers(r); renderRank(r); renderDanmaku(r);
     renderTimeline(r); renderWordCloud(r); drawTrend(r); drawWave(r); renderPk(r);
+    renderCues(r);
     send({ type: "viewers", live_id: r.liveId });
-  }
+  } else renderCues(null);
 }
 
 // ---------------- 灵动岛 ----------------
@@ -1444,10 +1483,13 @@ function renderRoomsHistory() {
     const btn = r.listening
       ? '<span class="rh-live">● 监听中</span>'
       : `<button class="rh-btn" data-start="${esc(r.live_target || "")}" ${canStart ? "" : "disabled"}>重新监听</button>`;
+    const rbtn = `<button class="rh-btn rh-report" data-report="${esc(r.room_id || "")}" data-has-report="${r.has_report ? "1" : "0"}" ` +
+      `title="${r.has_report ? "打开已归档的单场报告" : "按现在的库数据生成并归档单场报告"}">` +
+      `${r.has_report ? "📄 查看报告" : "📄 生成报告"}</button>`;
     return `<div class="rh-row">` +
       `<div class="rh-main"><span class="rh-title">${esc(String(title).slice(0, 28))}</span>${anchor}</div>` +
       `<div class="rh-meta"><span>${esc(stats)}</span><span class="rh-time">${esc(ts)}</span></div>` +
-      `<div class="rh-act">${btn}</div></div>`;
+      `<div class="rh-act">${rbtn}${btn}</div></div>`;
   }).join("");
 }
 function requestRoomsHistory() { send({ type: "rooms_history", limit: 80 }); }
@@ -1455,6 +1497,13 @@ function requestRoomsHistory() { send({ type: "rooms_history", limit: 80 }); }
 function initRoomsHistory() {
   const list = $("roomsHistoryList");
   if (list) list.addEventListener("click", (e) => {
+    const rbtn = e.target.closest("button[data-report]");
+    if (rbtn) {
+      const rid = rbtn.dataset.report;
+      if (!rid) return;
+      openReport(rid, rbtn.dataset.hasReport !== "1");
+      return;
+    }
     const btn = e.target.closest("button[data-start]");
     if (!btn || btn.disabled) return;
     const id = btn.dataset.start;
@@ -1475,6 +1524,52 @@ function initRoomsHistory() {
   if (aggBtn) aggBtn.addEventListener("click", () => send({ type: "aggregate", limit: 60 }));
   const aggClose = $("aggClose");
   if (aggClose) aggClose.addEventListener("click", () => { const m = $("aggModal"); if (m) m.hidden = true; });
+}
+
+// ---------------- 事件驱动提词（规则版） ----------------
+function renderCues(room) {
+  const box = $("cueList");
+  if (!box) return;
+  const cues = (room && room.cues) || [];
+  if (!cues.length) {
+    box.innerHTML = '<div class="queue-placeholder">监听直播间后，这里会按真实事件（进场 / 送礼 / 关注 / 弹幕意图 / PK）推送提词</div>';
+    return;
+  }
+  box.innerHTML = cues.slice().reverse().map(c =>
+    `<div class="cue-row"><span class="cue-tag">${esc(c.label || c.kind || "")}</span>` +
+    `<div class="cue-main"><div class="cue-text">${esc(c.text || "")}</div>` +
+    `<div class="cue-why">${esc(c.why || "")}</div></div>` +
+    `<button class="chip cue-copy" data-copy="${esc(c.text || "")}">复制</button></div>`).join("");
+}
+function initCueCard() {
+  const box = $("cueList");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const btn = e.target.closest(".cue-copy");
+    if (btn) copyText(btn.dataset.copy || "");
+  });
+}
+
+// ---------------- 单场直播报告 ----------------
+let reportRoomId = "";
+function openReport(roomId, generate) {
+  reportRoomId = roomId;
+  send({ type: generate ? "report_generate" : "report_get", room_id: roomId });
+  toast(generate ? "正在生成单场报告…" : "正在打开报告…");
+}
+function initReportModal() {
+  const modal = $("reportModal");
+  if (!modal) return;
+  $("reportClose").addEventListener("click", () => { modal.hidden = true; });
+  modal.addEventListener("click", (e) => { if (e.target === modal) modal.hidden = true; });
+  $("reportRefresh").addEventListener("click", () => {
+    if (reportRoomId) openReport(reportRoomId, true);
+    else toast("还没有选中的房间");
+  });
+  $("reportCopy").addEventListener("click", () => copyText($("reportBody").textContent || ""));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.hidden) modal.hidden = true;
+  });
 }
 
 // ---------------- 房间标签页事件 ----------------
@@ -1831,14 +1926,14 @@ function renderAnchors(msg) {
   if (!box) return;
   const rows = (msg && msg.anchors) || [];
   if (!rows.length) {
-    box.innerHTML = '<div class="queue-placeholder">还没有主播。把主页链接贴给我，或在这里添加。</div>';
+    box.innerHTML = '<div class="queue-placeholder">还没有主播。在上面贴主页 / 直播间链接加入名单，每 60 秒自动巡检开播。</div>';
     return;
   }
   box.innerHTML = rows.map(x => {
     const live = x.live_status ? '<span class="an-live">● 在播</span>' : '<span class="an-off">未播</span>';
     const tags = anchorChoices.map(c => {
       const on = (x.tags || []).includes(c);
-      return `<button class="an-tag ${on ? "on" : ""}" data-uid="${esc(x.uid || "")}" data-tag="${esc(c)}">${esc(c)}</button>`;
+      return `<button class="an-tag ${on ? "on" : ""}" data-uid="${esc(x.uid || x.web_rid || x.name || "")}" data-tag="${esc(c)}">${esc(c)}</button>`;
     }).join("");
     return `<div class="an-row"><span class="an-name">${esc(x.name || x.uid || "")}</span>${live}${tags}</div>`;
   }).join("");
@@ -1856,6 +1951,18 @@ function initAnchorEvents() {
     const next = tags.includes(tag) ? tags.filter(t => t !== tag) : tags.concat(tag);
     send({ type: "anchor_tag", target: uid, tags: next });
   });
+  const addInput = $("anchorAddInput");
+  const addBtn = $("anchorAddBtn");
+  const doAdd = () => {
+    let v = ((addInput && addInput.value) || "").trim();
+    if (!v) { toast("先贴主播主页 / 直播间链接"); return; }
+    if (/^\d{5,}$/.test(v)) v = "https://live.douyin.com/" + v;
+    send({ type: "anchor_add", url: v });
+    if (addInput) addInput.value = "";
+    toast("正在解析并加入名单…");
+  };
+  if (addBtn) addBtn.addEventListener("click", doAdd);
+  if (addInput) addInput.addEventListener("keydown", (e) => { if (e.key === "Enter") doAdd(); });
 }
 
 // 会话列表（从浏览器页面导入的）
@@ -1996,7 +2103,9 @@ function init() {
   initIdentity();
   initLivebot();
   initAnchorEvents();
+  initCueCard();
   initRoomsHistory();
+  initReportModal();
   initQuickOpen();
   $("trendLegend").innerHTML =
     '<span><i style="background:' + C.cyan + '"></i>弹幕</span>' +
@@ -2025,11 +2134,3 @@ function refreshViewersQuiet() {
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
 else init();
-
-
-
-
-
-
-
-

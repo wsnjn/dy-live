@@ -136,3 +136,20 @@ pulse/static/app.js（KPI / 场上人名单 / 身份卡抽屉 / 大R榜 / 弹幕
 2. 建议间隔 ≥ 12 秒、每轮 ≤ 20 间、话术别硬广；只在自家公会主播房间跑更安全。
 3. 页面出现登录失效 / 人机验证会立即停止并写进日志，不会硬撞。
 4. 本模块不读取、不保存账号密码；cookie 仍在浏览器 profile 里。
+
+## 单场报告（自动归档）— 2026-12-17
+
+- 触发：手动停止监听 / 换房间 / 下播或断线结束 → `LiveHub.archive_report()` → 写 `datas/reports/<room_id>.md`（Markdown）+ `<room_id>.json`（索引元数据）。同一场重复触发是覆盖刷新。
+- 历史页「房间记录」每行有「📄 查看报告 / 📄 生成报告」→ 弹窗看 Markdown，可复制、可重新生成。
+- 命令行：`.venv\Scripts\python.exe -m pulse.report --room <room_id>`（打印）、`--save`（归档）、`--list`（已归档）。
+- 内容全部来自真实库数据：概览（观众 / 弹幕 / 礼物钻 / 点赞 / 峰值在线）、新/老观众、分层计数、贡献 Top、活跃 Top、弹幕热词、礼物构成、话术使用、下播建议。
+- 「话术使用」来自身份卡里点「复制」的真实点击（新增 `speech_usage` 表）；没点过就是 0，不编。
+- WS：`rooms_history` 每行带 `has_report` / `report_generated_at`；`report_get {room_id}`；`report_generate {room_id}`；`reports_list`；归档成功推 `report_ready`。
+
+## 实时提词（事件驱动，规则版）— 2026-12-17
+
+- `pulse/cues.py` + `pulse/intent.py`：进场(member) / 送礼(gift) / 关注(follow) / 弹幕意图(chat) / PK 开始·结束 → WebSocket `cue` → 数据监听页「实时提词」卡片（带「为什么现在说」和「复制」按钮）。
+- 弹幕意图（规则）：问价 / 求关注 / 夸赞 / 调侃 / 接梗 / 提问；没命中不硬凑。
+- 只推建议，**不会自动发送**；同类提词有节流（进场 8s / 送礼 1.5s / 关注 2s / 弹幕 1s / PK 1s）。
+- 连麦 / 展馆 / 首车未完成：还没有可靠 WS 字段，暂不推（别拿猜测当数据）。
+- 测试：`tests/test_report.py`、`tests/test_cues.py`；全量 57 个通过。

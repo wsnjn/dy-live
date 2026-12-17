@@ -386,3 +386,34 @@ body.warm .aurora.a3 { background: radial-gradient(circle, rgba(255,181,71,0.35)
 
 
 
+
+/* ---------- 单场直播报告（历史页 → 查看/生成） ---------- */
+.rh-act { gap: 6px; }
+.rh-report { white-space: nowrap; }
+.anchor-add { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.anchor-add .glass-input { flex: 1; min-width: 0; }
+#reportModal .report-box { width: min(960px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+#reportModal .report-body {
+  flex: 1; min-height: 160px; overflow: auto; margin: 0;
+  padding: 14px 18px; border: 1px solid var(--glass-border); border-radius: 10px;
+  background: var(--glass-bg); color: var(--text);
+  font: 400 12.5px/1.75 var(--mono), var(--sans); white-space: pre-wrap; word-break: break-word;
+}
+#reportModal .modal-actions { margin-top: 4px; }
+
+
+/* ---------- 事件驱动提词（规则版） ---------- */
+.cue-card { margin-top: 12px; }
+.cue-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
+.cue-row {
+  display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px;
+  border: 1px solid var(--glass-border); border-radius: 10px; background: rgba(255,255,255,0.03);
+}
+.cue-tag {
+  flex: none; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+  color: var(--cyan); border: 1px solid rgba(56,225,214,.3); white-space: nowrap;
+}
+.cue-main { flex: 1; min-width: 0; }
+.cue-text { font-size: 13px; line-height: 1.55; color: var(--text); word-break: break-word; }
+.cue-why { font-size: 11px; color: var(--dim); margin-top: 2px; }
+.cue-copy { flex: none; }

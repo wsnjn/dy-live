@@ -169,6 +169,12 @@
           <div class="livebot-tip">只走「推荐流」（你的账号算法推的就是个播颜值聊天），团播/连麦/游戏按排除词跳过；用的是「私信」那个已登录浏览器会话（助理-六六），页面出现验证会立刻停。</div>
         </div>
 
+        <!-- 事件驱动提词（规则版）：真实事件 → 一条可直接念的话 -->
+        <div class="card glass cue-card" id="cueCard">
+          <div class="card-title">实时提词 <span class="card-sub">进场 / 送礼 / 关注 / 弹幕意图 / PK · 只推建议，不自动发送 · 点「复制」直接用</span></div>
+          <div class="cue-list" id="cueList"><div class="queue-placeholder">监听直播间后，这里会按真实事件推送提词</div></div>
+        </div>
+
         <!-- 场上人名单（核心） -->
         <div class="card glass viewer-card" id="viewerCard" hidden>
           <div class="card-title viewer-headline">
@@ -297,7 +303,12 @@
           <div class="anchor-card">
             <div class="anchor-head">
               <span class="anchor-title">主播名单</span>
-              <span class="card-sub">打标签：自有主播 / 重点关心 / 测试线索</span>
+              <span class="card-sub">每 60 秒巡检 · 开播自动监听 · 下播自动出单场报告 · 点标签分组</span>
+            </div>
+            <div class="anchor-add">
+              <input id="anchorAddInput" class="glass-input" type="text"
+                     placeholder="贴主播主页 / 直播间链接（或直播间号），加进名单自动巡检">
+              <button class="ghost-btn" id="anchorAddBtn">＋ 加入名单</button>
             </div>
             <div class="anchor-list" id="anchorList"></div>
           </div>
@@ -561,9 +572,20 @@
     </div>
   </div>
 
+  <!-- ============ 单场直播报告弹窗 ============ -->
+  <div id="reportModal" class="modal" hidden>
+    <div class="modal-box glass-strong report-box">
+      <div class="modal-title">单场直播报告 <span class="card-sub" id="reportSub"></span></div>
+      <pre class="report-body" id="reportBody"></pre>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="reportRefresh">↻ 重新生成</button>
+        <button class="ghost-btn" id="reportCopy">复制 Markdown</button>
+        <button class="primary-btn" id="reportClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>
-
-
 

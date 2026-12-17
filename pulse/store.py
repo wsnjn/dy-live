@@ -119,6 +119,17 @@ CREATE TABLE IF NOT EXISTS speech_templates (
     enabled   INTEGER DEFAULT 1
 );
 
+-- 话术使用记录：身份卡里点「复制」时写一条，单场报告里统计「话术使用」
+CREATE TABLE IF NOT EXISTS speech_usage (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id    TEXT DEFAULT '',
+    viewer_key TEXT DEFAULT '',
+    scene      TEXT DEFAULT '',
+    text       TEXT DEFAULT '',
+    ts         INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_speech_usage_room ON speech_usage(room_id, ts);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -1071,6 +1082,43 @@ class Store:
             self._conn.execute(f"UPDATE speech_templates SET {','.join(sets)} WHERE id=?", args)
             self._conn.commit()
         return True
+
+    # ---------------- 话术使用（单场报告用） ----------------
+    def record_speech_use(self, room_id, viewer_key, scene="", text="", ts=None):
+        """记一次「复制话术」。只有前端真实点击才会调用，不伪造使用记录。"""
+        room_id = str(room_id or "").strip()
+        if not room_id:
+            return False
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO speech_usage (room_id, viewer_key, scene, text, ts)"
+                " VALUES (?,?,?,?,?)",
+                (room_id, str(viewer_key or ""), str(scene or "")[:20],
+                 str(text or "")[:500], int(ts or _now())))
+            self._conn.commit()
+        return True
+
+    def speech_usage(self, room_id=None, limit=200):
+        sql = "SELECT * FROM speech_usage"
+        args = []
+        if room_id:
+            sql += " WHERE room_id=?"
+            args.append(str(room_id))
+        sql += " ORDER BY ts DESC, id DESC LIMIT ?"
+        args.append(int(limit))
+        with self._lock:
+            rows = self._conn.execute(sql, args).fetchall()
+        return [dict(r) for r in rows]
+
+    def latest_room_for_viewer(self, viewer_key):
+        """这个观众最近出现在哪个 room_id（前端没带 live_id 时兜底用）。"""
+        if not viewer_key:
+            return ""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT room_id FROM visits WHERE viewer_key=? ORDER BY last_seen DESC LIMIT 1",
+                (str(viewer_key),)).fetchone()
+        return row["room_id"] if row else ""
 
     # ---------------- 导出 ----------------
     def export_csv(self, path):

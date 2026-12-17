@@ -146,6 +146,7 @@ class LiveHub:
         self.audience_tabs = {}   # live_id -> {"contrib1000": {...}, "high_level": {...}}
         self._anon_warned = set()  # live_id 提示过"全房匿名"
         self._last_detail_resolve = 0.0
+        self._cue_seen = {}          # (live_id, kind) -> ts，事件驱动提词的节流
         self.started_at = time.time()
         # 身份解析：用同一个直播 Auth 查主页
         self.resolver = identity.IdentityResolver(
@@ -201,6 +202,49 @@ class LiveHub:
     def push_risk(self, message):
         """撞上抖音人机验证：页面顶部直接提示，别让运营白等。"""
         self._enqueue({"type": "risk", "ok": False, "message": message, "ts": time.time()})
+
+    # ---------------- 单场报告（自动归档） ----------------
+    def _report_dir(self):
+        return os.path.join(_ROOT, "datas", "reports")
+
+    def archive_report(self, room_id, reason="", now=None):
+        """把一场直播写成 datas/reports/<room_id>.md + .json（可重复调用，覆盖刷新）。
+
+        只在真实数据上生成：先把 Store 缓冲 flush 掉，再读库分析。出错只打日志，
+        不能影响监听线程的收尾流程。
+        """
+        room_id = str(room_id or "").strip()
+        if not room_id:
+            return None
+        try:
+            from pulse import report
+            self.store.flush()
+            meta = report.archive(room_id, db=self.store.path, out_dir=self._report_dir(),
+                                  reason=reason, now=now)
+            if meta:
+                self._enqueue({"type": "report_ready", "room_id": room_id,
+                               "report": meta, "ts": time.time()})
+            return meta
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report] 单场报告归档失败: {type(exc).__name__}: {exc}")
+            return None
+
+    # ---------------- 事件驱动提词（规则版） ----------------
+    def _emit_cue(self, live_id, cue):
+        """按 kind 节流后把提词推给前端。只推「建议」，绝不自动发送。"""
+        if not cue:
+            return False
+        now = time.time()
+        key = (live_id, cue.get("kind") or "")
+        gap = float(cue.get("throttle") or 0)
+        if gap and now - self._cue_seen.get(key, 0) < gap:
+            return False
+        self._cue_seen[key] = now
+        data = dict(cue)
+        data["ts"] = int(now)
+        data["live_id"] = live_id
+        self._enqueue({"type": "cue", "live_id": live_id, "cue": data, "ts": now})
+        return True
 
     # ---------------- 身份回填 ----------------
     def start_backend_sync(self, interval=30):
@@ -478,8 +522,24 @@ class LiveHub:
                 # 只有"当前这个 live"才算数：重启房间后，旧线程退出时不能把新房间的状态改掉
                 if self.lives.get(live_id) is live:
                     self.lives.pop(live_id, None)
+                    room_id = self.room_ids.get(live_id) or ""
+                    if room_id:
+                        # 下播 / 断线结束：先把这一场自动归档成单场报告
+                        self.archive_report(room_id, reason="ended")
                     self.push_status(live_id, state="stopped",
                                      message=f"监听已结束（直播间 {live_id}）")
+                    # 这一场真正结束了：清掉运行时映射，否则主播巡检下次会拿旧 room_id 一直跳过
+                    self.rank_threads.pop(live_id, None)
+                    if self.active_live == live_id:
+                        self.active_live = None
+                    self.room_ids.pop(live_id, None)
+                    self.anchors.pop(live_id, None)
+                    self.viewer_push_ts.pop(live_id, None)
+                    self.online.pop(live_id, None)
+                    self.audience_tabs.pop(live_id, None)
+                    self.labels.pop(live_id, None)
+                    self.anchor_info.pop(live_id, None)
+                    self.pending_meta.pop(live_id, None)
 
         t = threading.Thread(target=work, daemon=True, name=f"live-{live_id}")
         self.threads[live_id] = t
@@ -538,11 +598,15 @@ class LiveHub:
             self.push_rooms()
             return
         live = self.lives.get(live_id)
+        room_id = self.room_ids.get(live_id) or ""
         if live is not None:
             live.stop()
             # 必须一起摘掉：rank_loop 用它判断"这个房间还活着吗"，
             # 不摘的话停了还在后台轮询榜单，页面会出现"0 个房间但榜单一直跳"。
             self.lives.pop(live_id, None)
+            if room_id:
+                # 手动停止 / 换房间 / 巡检发现下播：自动生成（或刷新）这场报告
+                self.archive_report(room_id, reason="manual" if not quiet else "switch")
         self.rank_threads.pop(live_id, None)
         if self.active_live == live_id:
             self.active_live = None
@@ -603,6 +667,13 @@ class LiveHub:
                 return
             viewer = identity.normalize_user(user, ts=ev.get("ts"))
             self.store.record_event(room_id, viewer, ev)
+            # 事件驱动提词（规则版）：进场 / 送礼 / 关注 / 弹幕意图 → 推一条建议
+            if etype in ("chat", "gift", "follow", "member"):
+                try:
+                    from pulse import cues
+                    self._emit_cue(live_id, cues.from_event(ev, viewer))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[cue] 提词生成失败: {type(exc).__name__}: {exc}")
             # 查主页有限速：优先给"有互动的人"（进场事件量最大，先不排）
             if etype in ("chat", "gift", "follow"):
                 self.resolver.consider(viewer, priority=2)   # 当前场次互动用户
@@ -635,6 +706,11 @@ class LiveHub:
         # 除「在线观众列表」之外的第二个身份来源，直接收进观众档案。
         try:
             self._harvest_pk_users(live_id, ev)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from pulse import cues
+            self._emit_cue(live_id, cues.from_pk(ev))
         except Exception:  # noqa: BLE001
             pass
 
@@ -1572,9 +1648,15 @@ async def ws_handler(hub, ws):
                     "ts": time.time()}, ensure_ascii=False))
             elif t == "anchor_add":
                 from pulse import anchors as _anchors
-                item = _anchors.add(str(msg.get("url") or ""))
+                try:
+                    item = await asyncio.to_thread(_anchors.add, str(msg.get("url") or ""))
+                    err = "" if item else "解析失败：只支持抖音主播主页 / 直播间链接"
+                except Exception as exc:  # noqa: BLE001
+                    item = None
+                    err = f"{type(exc).__name__}: {exc}"[:160]
                 await hub._send(ws, json.dumps({
                     "type": "anchors_list", "added": bool(item),
+                    "error": err,
                     "anchors": _anchors.list_anchors(),
                     "choices": _anchors.TAG_CHOICES,
                     "ts": time.time()}, ensure_ascii=False))
@@ -1596,8 +1678,59 @@ async def ws_handler(hub, ws):
                             r["viewer_count"] = int(n or 0)
                         except Exception:  # noqa: BLE001
                             r["viewer_count"] = 0
+                    try:
+                        from pulse import report as _report
+                        meta = _report.report_meta(r.get("room_id"), out_dir=hub._report_dir())
+                        r["has_report"] = bool(meta)
+                        r["report_generated_at"] = int((meta or {}).get("generated_at") or 0)
+                    except Exception:  # noqa: BLE001
+                        r["has_report"] = False
+                        r["report_generated_at"] = 0
                 await hub._send(ws, json.dumps({"type": "rooms_history", "rooms": rows,
                                                "ts": time.time()}, ensure_ascii=False))
+            elif t == "reports_list":
+                from pulse import report as _report
+                await hub._send(ws, json.dumps({
+                    "type": "reports_list",
+                    "reports": _report.list_reports(out_dir=hub._report_dir()),
+                    "ts": time.time()}, ensure_ascii=False))
+            elif t == "report_get":
+                from pulse import report as _report
+                room_id = str(msg.get("room_id") or "").strip()
+                payload = _report.read_report(room_id, out_dir=hub._report_dir())
+                if payload:
+                    await hub._send(ws, json.dumps({
+                        "type": "report", "ok": True, "room_id": room_id,
+                        "report": {**payload["meta"], "text": payload["text"]},
+                        "ts": time.time()}, ensure_ascii=False))
+                else:
+                    await hub._send(ws, json.dumps({
+                        "type": "report", "ok": False, "room_id": room_id,
+                        "reason": "这场还没有归档报告，点「生成报告」",
+                        "ts": time.time()}, ensure_ascii=False))
+            elif t == "report_generate":
+                from pulse import report as _report
+                room_id = str(msg.get("room_id") or "").strip()
+                await ws.send(json.dumps({
+                    "type": "report_busy", "room_id": room_id,
+                    "ts": time.time()}, ensure_ascii=False))
+                meta = await asyncio.to_thread(hub.archive_report, room_id, "manual")
+                payload = _report.read_report(room_id, out_dir=hub._report_dir())
+                await hub._send(ws, json.dumps({
+                    "type": "report", "ok": bool(payload), "room_id": room_id,
+                    "report": ({**(meta or {}), "text": payload.get("text") or ""} if payload else None),
+                    "reason": "" if payload else "库里没有这个房间的数据",
+                    "ts": time.time()}, ensure_ascii=False))
+            elif t == "speech_used":
+                viewer_key = str(msg.get("viewer_key") or "")
+                text = str(msg.get("text") or "").strip()
+                live_id = str(msg.get("live_id") or "")
+                room_id = hub.room_ids.get(live_id) or ""
+                if not room_id and viewer_key:
+                    room_id = hub.store.latest_room_for_viewer(viewer_key)
+                if room_id and text and viewer_key:
+                    hub.store.record_speech_use(room_id, viewer_key,
+                                                str(msg.get("scene") or ""), text)
             elif t == "pk_identity":
                 await hub._send(ws, json.dumps({
                     "type": "pk_identity",
