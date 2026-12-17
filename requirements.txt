@@ -20,11 +20,12 @@ websockets
 curl_cffi
 
 # static/Response_pb2.py 是新版 protoc 生成的，要用 protobuf>=5.27 的 runtime_version。
-# 注意 blackboxprotobuf 声明依赖 protobuf==3.10，直接装会把 protobuf 降级导致
-# `ImportError: cannot import name 'runtime_version'`；实测两者运行时可以共存，
-# 所以这里显式钉住版本，装完请确认 protobuf 没被降下去。
+# 注意 blackboxprotobuf 1.0.1 声明依赖 protobuf==3.10.0，pip 25 的解析器会直接报
+# ResolutionImpossible，旧版 resolver 也会把 protobuf 降级导致
+# `ImportError: cannot import name 'runtime_version'`。实测两者运行时可以共存，
+# 所以这里显式钉住 protobuf>=5.27，blackboxprotobuf 改为装完后再单独装（跳过它的错误声明）：
+#   .venv\Scripts\python.exe -m pip install --no-deps blackboxprotobuf
 protobuf>=5.27
-blackboxprotobuf
 
 # 直播间主播声音转文字（本地语音识别，CPU 可跑；首次使用会自动下载模型，
 # 国内可设环境变量 HF_ENDPOINT=https://hf-mirror.com 走镜像）
