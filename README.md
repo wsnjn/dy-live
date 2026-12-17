@@ -212,6 +212,17 @@ sudo nano /opt/pulse/.env && sudo systemctl restart pulse
 细节见 [`deploy/README.md`](deploy/README.md)：端口/反代（`deploy/Caddyfile`）、ARM 依赖、无头浏览器登录、常见故障。
 
 
+## 🔄 换电脑 / 接手
+
+换电脑、或者新开一个 AI 会话时，先看这两份：
+
+- [`docs/接手文档.md`](docs/接手文档.md) —— 环境恢复步骤、已做了什么、平台已知事实、现在能/不能做什么、下一步路线、故障排查
+- [`docs/接手提示词.md`](docs/接手提示词.md) —— 复制给新会话的开场提示词（项目目标 + 硬约束 + 关键事实）
+
+拉完仓库后在根目录跑一次 `tools\恢复桌面快捷方式.bat`（或 `tools\创建桌面快捷方式.ps1`）就能把桌面快捷方式恢复出来。
+注意：`.env`（Cookie）和 `datas/`（数据库、巡场记录）不在仓库里，需要从旧电脑单独拷过来，详见接手文档。
+
+
 ## 🍥日志
    
 | 日期       | 说明                                   |
